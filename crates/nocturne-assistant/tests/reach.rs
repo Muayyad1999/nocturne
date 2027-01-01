@@ -523,7 +523,13 @@ async fn the_assistant_never_puts_itself_on_top_of_somebody_who_has_an_alert_and
         })
         .await;
         reach(&harness).flag(flag);
-        harness.script(vec![acknowledge(), Step::text("Sara has it.")]);
+        harness.script(vec![
+            Step::tool(
+                "acknowledge_alert",
+                json!({"alert_id": "alert1", "note": "looking at it"}),
+            ),
+            Step::text("Sara has it."),
+        ]);
         let turn = harness
             .send_answering("acknowledge that", &[Some(true)])
             .await;

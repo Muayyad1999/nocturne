@@ -1,0 +1,2412 @@
+diff --git a/crates/nocturne-server/src/calls.rs b/crates/nocturne-server/src/calls.rs
+new file mode 100644
+index 0000000..d2b3726
+--- /dev/null
++++ b/crates/nocturne-server/src/calls.rs
+@@ -0,0 +1,617 @@
++//! One call, carried out once, however often the browser sends it.
++//!
++//! A browser keeps connections for later calls. When one of them breaks under
++//! a call before any of the answer has come, Chromium takes it for a
++//! connection that had gone stale and sends the request again over a new one,
++//! a `POST` like any other. It does not know that the server has long been
++//! working on it, and tells nobody, the page least of all. A change would then
++//! be applied twice and a payment booked twice. So the page gives each call
++//! that may change something a name of its own, and a name that comes again is
++//! handed the answer of the first.
++//!
++//! An answer may hold a secret: a password just made, a configuration that
++//! somebody asked to see in clear. So none outlasts the locking of the vault,
++//! and those of the methods that are there to hand one out are not kept at all.
++
++use std::collections::HashMap;
++use std::sync::Arc;
++use std::time::Duration;
++
++use axum::body::Bytes;
++use axum::http::{HeaderMap, StatusCode};
++use axum::response::{IntoResponse, Response};
++use sha2::{Digest, Sha256};
++use tokio::sync::watch;
++use tokio::time::Instant;
++
++use crate::envelope::ApiError;
++use crate::text::printable;
++
++/// The header that names a call.
++pub(crate) const CALL_HEADER: &str = "x-nocturne-call";
++
++const MAX_ID_CHARS: usize = 64;
++
++/// How long an answer is kept after the call has ended. A browser waiting on a
++/// connection that died asks it for a sign of life every 45 s and gives up
++/// after ten of those, which is the longest it can take to send again.
++const KEEP: Duration = Duration::from_secs(15 * 60);
++
++/// How much of them is kept in all. Beyond it the oldest go, and only the
++/// names stay: then a repeated call is refused instead of answered.
++const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
++
++/// How many names are kept, of keys typed into terminals and of everything else
++/// each: a busy quarter of an hour of typing in many windows.
++const MAX_CALLS: usize = 50_000;
++
++/// Keys typed into a terminal. They are calls like any other, and a thousand
++/// times as many, so their names are kept apart: typing must not push out the
++/// name of a payment. They are kept as long, too, because a browser that
++/// waits on a dead connection for minutes would send the keys again by then,
++/// and a device would take them.
++const KEYS: [&str; 2] = ["terminal.input", "terminal.input_many"];
++
++/// The methods whose answer may be a secret, each by its full name: a password
++/// or a key, a configuration in clear, what a device printed. Whoever waits for
++/// one gets it, and then it is gone from here. (Reads are not in question:
++/// the page gives them no name, `ui/src/api/requestLimits.ts`.) The server's
++/// tests check that each of these exists.
++const SECRET_ANSWERS: &[&str] = &[
++    // The secret answers begin here.
++    "ansible.export_playbook",
++    "config.export",
++    "design.export",
++    "design.generate",
++    "devices.exec",
++    "labs.export",
++    "labs.node.config",
++    "labs.node.config_set",
++    "runner.export",
++    "sftp.read_text",
++    "templates.render",
++    "terminal.snapshot",
++    "terminal.snippets.export",
++    "terminal.snippets.render",
++    "tools.base64",
++    "tools.keys.generate",
++    "tools.password",
++    "tools.secret.decode",
++    "tools.secret.encode",
++    "tools.secret.identify",
++    // The secret answers end here.
++];
++
++/// How often what is too old is looked for.
++const TIDY: Duration = Duration::from_secs(60);
++
++/// An answer that can be given more than once.
++#[derive(Clone, Debug)]
++pub(crate) struct Answer {
++    status: StatusCode,
++    headers: HeaderMap,
++    body: Bytes,
++}
++
++impl Answer {
++    pub(crate) async fn of(response: Response) -> Answer {
++        let (head, body) = response.into_parts();
++        match axum::body::to_bytes(body, usize::MAX).await {
++            Ok(body) => Answer {
++                status: head.status,
++                headers: head.headers,
++                body,
++            },
++            // Cannot happen with a body that is in memory already.
++            Err(err) => {
++                Box::pin(Answer::of(
++                    ApiError::internal(format!("the answer could not be read: {err}"))
++                        .into_response(),
++                ))
++                .await
++            }
++        }
++    }
++}
++
++impl IntoResponse for Answer {
++    fn into_response(self) -> Response {
++        (self.status, self.headers, self.body).into_response()
++    }
++}
++
++#[derive(Clone, Debug)]
++enum Outcome {
++    Running,
++    Answered(Answer),
++    /// The call was carried out; its answer is not kept (any more).
++    Forgotten,
++}
++
++fn forgotten() -> watch::Receiver<Outcome> {
++    watch::channel(Outcome::Forgotten).1
++}
++
++struct Call {
++    /// What was asked, so that a name used for two different calls is an error
++    /// and not somebody else's answer.
++    asked: [u8; 32],
++    outcome: watch::Receiver<Outcome>,
++    /// When it ended, and how large its answer was.
++    ended: Option<(Instant, usize)>,
++}
++
++/// The calls that carried a name, those of the last quarter of an hour.
++#[derive(Clone, Default)]
++pub(crate) struct Calls {
++    keys: Book,
++    others: Book,
++}
++
++#[derive(Clone, Default)]
++struct Book {
++    known: Arc<std::sync::Mutex<Known>>,
++}
++
++#[derive(Default)]
++struct Known {
++    calls: HashMap<String, Call>,
++    /// The size of all the answers in `calls`.
++    bytes: usize,
++    tidied: Option<Instant>,
++    /// How often all answers had to go. One that was begun before the last time
++    /// and ends after it is not kept either.
++    purges: u64,
++}
++
++/// What a call with a name turned out to be.
++pub(crate) enum Begun {
++    /// The first of its name: carry it out, and [`finish`](Ticket::finish) it.
++    New(Ticket, Waiting),
++    /// Sent before.
++    Again(Waiting),
++}
++
++/// The duty to carry a call out. Dropped without [`finish`](Ticket::finish), it
++/// ends the call without an answer.
++pub(crate) struct Ticket {
++    book: Book,
++    id: String,
++    outcome: watch::Sender<Outcome>,
++    /// Whether the answer may be kept for whoever comes later.
++    keep: bool,
++    purges: u64,
++    is_over: bool,
++}
++
++/// The answer to come.
++pub(crate) struct Waiting(watch::Receiver<Outcome>);
++
++/// The name in the request's headers, if it has one.
++pub(crate) fn call_id(headers: &HeaderMap) -> Result<Option<&str>, ApiError> {
++    let Some(value) = headers.get(CALL_HEADER) else {
++        return Ok(None);
++    };
++    let text = value.to_str().unwrap_or("");
++    let is_fine = (1..=MAX_ID_CHARS).contains(&text.len())
++        && text
++            .bytes()
++            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
++    if is_fine {
++        Ok(Some(text))
++    } else {
++        Err(ApiError::invalid(format!(
++            "the header `{CALL_HEADER}: {}` is not understood: give every call a new name of up \
++             to {MAX_ID_CHARS} letters, digits, `-` and `_`, or leave it out",
++            printable(text, 80)
++        )))
++    }
++}
++
++impl Calls {
++    /// Take on the call `id` of `method` with the request body `asked`.
++    pub(crate) fn begin(&self, method: &str, id: &str, asked: &[u8]) -> Result<Begun, ApiError> {
++        let (book, other) = if KEYS.contains(&method) {
++            (&self.keys, &self.others)
++        } else {
++            (&self.others, &self.keys)
++        };
++        let used = || {
++            ApiError::invalid(format!(
++                "the call name `{id}` has been used for another call already: give every call a \
++                 new one"
++            ))
++        };
++        if other.lock().calls.contains_key(id) {
++            return Err(used());
++        }
++        let asked: [u8; 32] = Sha256::digest(asked).into();
++        let mut known = book.lock();
++        if let Some(call) = known.calls.get(id) {
++            if call.asked != asked {
++                return Err(used());
++            }
++            return Ok(Begun::Again(Waiting(call.outcome.clone())));
++        }
++        let (sender, receiver) = watch::channel(Outcome::Running);
++        known.calls.insert(
++            id.to_owned(),
++            Call {
++                asked,
++                outcome: receiver.clone(),
++                ended: None,
++            },
++        );
++        Ok(Begun::New(
++            Ticket {
++                book: book.clone(),
++                id: id.to_owned(),
++                outcome: sender,
++                keep: !SECRET_ANSWERS.contains(&method),
++                purges: known.purges,
++                is_over: false,
++            },
++            Waiting(receiver),
++        ))
++    }
++
++    /// Let go of every answer there is, and of those of the calls under way as
++    /// soon as they have been given. The names stay: nothing is carried out
++    /// twice for it.
++    pub(crate) fn forget_answers(&self) {
++        for book in [&self.keys, &self.others] {
++            let mut known = book.lock();
++            known.purges += 1;
++            known.bytes = 0;
++            for call in known.calls.values_mut() {
++                if let Some((_, size)) = &mut call.ended {
++                    *size = 0;
++                    call.outcome = forgotten();
++                }
++            }
++        }
++    }
++}
++
++impl Book {
++    fn lock(&self) -> std::sync::MutexGuard<'_, Known> {
++        // Nothing in here can leave the map half changed.
++        self.known
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner)
++    }
++
++    /// Let go of what is too old or too much. Calls still running stay.
++    fn tidy(&self) {
++        let mut known = self.lock();
++        let is_over = |known: &Known| known.bytes > MAX_KEPT_BYTES || known.calls.len() > MAX_CALLS;
++        // Not for every key typed into a terminal.
++        if !is_over(&known) && known.tidied.is_some_and(|at| at.elapsed() < TIDY) {
++            return;
++        }
++        known.tidied = Some(Instant::now());
++        // The oldest first; a tenth more than must be, so that a busy server
++        // does not do this for every call.
++        let most_calls = if known.calls.len() > MAX_CALLS {
++            MAX_CALLS / 10 * 9
++        } else {
++            MAX_CALLS
++        };
++        let most_bytes = if known.bytes > MAX_KEPT_BYTES {
++            MAX_KEPT_BYTES / 10 * 9
++        } else {
++            MAX_KEPT_BYTES
++        };
++        let mut ended: Vec<(Instant, String)> = known
++            .calls
++            .iter()
++            .filter_map(|(id, call)| call.ended.map(|(at, _)| (at, id.clone())))
++            .collect();
++        ended.sort_by_key(|(at, _)| *at);
++        for (at, id) in &ended {
++            if at.elapsed() >= KEEP || known.calls.len() > most_calls {
++                if let Some(call) = known.calls.remove(id) {
++                    known.bytes -= call.ended.map_or(0, |(_, size)| size);
++                }
++            } else if known.bytes > most_bytes {
++                let Some(call) = known.calls.get_mut(id) else {
++                    continue;
++                };
++                let size = call.ended.replace((*at, 0)).map_or(0, |(_, size)| size);
++                call.outcome = forgotten();
++                known.bytes -= size;
++            } else {
++                break;
++            }
++        }
++    }
++}
++
++impl Ticket {
++    /// The call has ended with `answer`.
++    pub(crate) fn finish(mut self, answer: Answer) {
++        self.end(Some(answer));
++    }
++
++    fn end(&mut self, answer: Option<Answer>) {
++        self.is_over = true;
++        let size = answer.as_ref().map_or(0, |answer| answer.body.len());
++        let is_answered = answer.is_some();
++        // Whoever waits holds on to this channel, whatever the book says later.
++        if let Some(answer) = answer {
++            self.outcome.send_replace(Outcome::Answered(answer));
++        }
++        {
++            let mut known = self.book.lock();
++            let known = &mut *known;
++            let keep = self.keep && known.purges == self.purges;
++            if let Some(call) = known.calls.get_mut(&self.id) {
++                if is_answered && !keep {
++                    call.outcome = forgotten();
++                }
++                let size = if keep { size } else { 0 };
++                call.ended = Some((Instant::now(), size));
++                known.bytes += size;
++            }
++        }
++        self.book.tidy();
++    }
++}
++
++impl Drop for Ticket {
++    fn drop(&mut self) {
++        // The task that had it panicked. Its name must not stay for ever.
++        if !self.is_over {
++            self.end(None);
++        }
++    }
++}
++
++impl Waiting {
++    /// The answer, as soon as there is one.
++    pub(crate) async fn answer(mut self) -> Response {
++        let ended = self
++            .0
++            .wait_for(|outcome| !matches!(outcome, Outcome::Running))
++            .await
++            .map(|outcome| outcome.clone());
++        match ended {
++            Ok(Outcome::Answered(answer)) => answer.into_response(),
++            Ok(Outcome::Forgotten) => ApiError::outcome_unknown(
++                "this call was sent twice by the browser and carried out once; its answer is not \
++                 kept any more. Look at what it changed, or ask again if it was a question",
++            )
++            .into_response(),
++            Ok(Outcome::Running) | Err(_) => ApiError::internal(
++                "the call ended without an answer; this is a bug, and the server log has the \
++                 details",
++            )
++            .into_response(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::envelope;
++    use serde_json::{Value, json};
++
++    async fn answer(text: &str) -> Answer {
++        Answer::of(envelope::success(json!(text))).await
++    }
++
++    fn begin(calls: &Calls, id: &str) -> Begun {
++        calls.begin("devices.create", id, b"body").unwrap()
++    }
++
++    async fn read(waiting: Waiting) -> Value {
++        let body = axum::body::to_bytes(waiting.answer().await.into_body(), usize::MAX)
++            .await
++            .unwrap();
++        serde_json::from_slice(&body).unwrap()
++    }
++
++    fn first(begun: Begun) -> (Ticket, Waiting) {
++        match begun {
++            Begun::New(ticket, waiting) => (ticket, waiting),
++            Begun::Again(_) => panic!("taken for a repetition"),
++        }
++    }
++
++    fn again(begun: Begun) -> Waiting {
++        match begun {
++            Begun::New(..) => panic!("it would be carried out twice"),
++            Begun::Again(waiting) => waiting,
++        }
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_repeated_call_gets_the_first_ones_answer_during_and_after_it() {
++        let calls = Calls::default();
++        let (ticket, waiting) = first(begin(&calls, "a"));
++        let during = again(begin(&calls, "a"));
++        ticket.finish(answer("done").await);
++        for waiting in [waiting, during, again(begin(&calls, "a"))] {
++            assert_eq!(read(waiting).await, json!({"ok": true, "result": "done"}));
++        }
++        first(begin(&calls, "b"));
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn an_answer_is_kept_for_a_quarter_of_an_hour_and_a_running_call_for_as_long_as_it_runs()
++    {
++        let calls = Calls::default();
++        let (slow, _) = first(begin(&calls, "slow"));
++        first(begin(&calls, "quick")).0.finish(answer("1").await);
++        tokio::time::advance(KEEP - Duration::from_secs(1)).await;
++        calls.others.tidy();
++        again(begin(&calls, "quick"));
++        tokio::time::advance(Duration::from_secs(3600)).await;
++        calls.others.tidy();
++        assert_eq!(calls.others.lock().calls.len(), 1, "the quick one is gone");
++        again(begin(&calls, "slow"));
++        slow.finish(answer("2").await);
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn answers_too_large_to_keep_leave_a_name_that_is_refused_and_not_carried_out_again() {
++        let calls = Calls::default();
++        let large = "x".repeat(MAX_KEPT_BYTES / 2 + 1);
++        for id in ["old", "new"] {
++            first(begin(&calls, id)).0.finish(answer(&large).await);
++            tokio::time::advance(Duration::from_secs(1)).await;
++        }
++        assert_eq!(
++            read(again(begin(&calls, "old"))).await["error"]["code"],
++            "timeout"
++        );
++        assert_eq!(read(again(begin(&calls, "new"))).await["ok"], true);
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_store_of_answers_that_is_full_is_not_gone_through_for_every_call() {
++        let calls = Calls::default();
++        let body = answer(&"x".repeat(MAX_KEPT_BYTES / 100)).await;
++        let mut times_tidied = 0;
++        for n in 0..200 {
++            tokio::time::advance(Duration::from_millis(1)).await;
++            let before = calls.others.lock().tidied;
++            first(begin(&calls, &n.to_string())).0.finish(body.clone());
++            let known = calls.others.lock();
++            assert!(known.bytes <= MAX_KEPT_BYTES);
++            times_tidied += usize::from(known.tidied != before);
++        }
++        assert!(times_tidied < 20, "{times_tidied}");
++        assert_eq!(read(again(begin(&calls, "199"))).await["ok"], true);
++        assert_eq!(
++            read(again(begin(&calls, "0"))).await["error"]["code"],
++            "timeout"
++        );
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_flood_of_calls_pushes_the_oldest_out_and_none_that_still_runs() {
++        let calls = Calls::default();
++        let (running, _) = first(begin(&calls, "running"));
++        let small = answer("1").await;
++        for n in 0..=MAX_CALLS {
++            if n == 1 {
++                tokio::time::advance(Duration::from_secs(1)).await;
++            }
++            first(begin(&calls, &n.to_string())).0.finish(small.clone());
++        }
++        assert!(calls.others.lock().calls.len() <= MAX_CALLS);
++        again(begin(&calls, "running"));
++        again(begin(&calls, &MAX_CALLS.to_string()));
++        first(begin(&calls, "0"));
++        running.finish(small);
++    }
++
++    #[tokio::test]
++    async fn a_name_used_for_another_call_is_an_error_and_not_somebody_elses_answer() {
++        let calls = Calls::default();
++        let _running = first(calls.begin("x.save", "a", b"one").unwrap());
++        assert!(calls.begin("x.save", "a", b"two").is_err());
++        // Nor across the two books.
++        assert!(calls.begin("terminal.input", "a", b"one").is_err());
++    }
++
++    #[tokio::test]
++    async fn a_call_that_ends_without_an_answer_says_so() {
++        let calls = Calls::default();
++        let (ticket, waiting) = first(begin(&calls, "a"));
++        drop(ticket);
++        assert_eq!(read(waiting).await["error"]["code"], "internal");
++        assert_eq!(
++            read(again(begin(&calls, "a"))).await["error"]["code"],
++            "internal",
++            "and is not carried out again"
++        );
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn the_name_of_a_call_that_panicked_goes_with_the_others() {
++        let calls = Calls::default();
++        drop(first(begin(&calls, "a")).0);
++        tokio::time::advance(KEEP).await;
++        calls.others.tidy();
++        assert!(calls.others.lock().calls.is_empty());
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn no_answer_outlasts_the_locking_of_the_vault_and_every_name_does() {
++        let calls = Calls::default();
++        first(begin(&calls, "ended")).0.finish(answer("1").await);
++        let (running, waiting) = first(begin(&calls, "running"));
++
++        calls.forget_answers();
++        running.finish(answer("2").await);
++        assert_eq!(read(waiting).await["result"], "2", "who waits gets it");
++        for id in ["ended", "running"] {
++            let code = read(again(begin(&calls, id))).await["error"]["code"].clone();
++            assert_eq!(code, "timeout", "{id}");
++        }
++        assert_eq!(calls.others.lock().bytes, 0);
++
++        // What is begun afterwards is kept as ever.
++        first(begin(&calls, "later")).0.finish(answer("3").await);
++        assert_eq!(read(again(begin(&calls, "later"))).await["result"], "3");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_secret_is_given_to_whoever_waits_for_it_and_kept_for_nobody() {
++        let calls = Calls::default();
++        let ask = || calls.begin("tools.password", "a", b"body").unwrap();
++        let (ticket, waiting) = first(ask());
++        let during = again(ask());
++        ticket.finish(answer("hunter2").await);
++        for waiting in [waiting, during] {
++            assert_eq!(read(waiting).await["result"], "hunter2");
++        }
++        // And not `conflict`, which a screen would show as "nothing was done".
++        let repeated = read(again(ask())).await;
++        assert_eq!(repeated["error"]["code"], "timeout");
++        assert_eq!(repeated["error"]["details"], json!({"outcome": "unknown"}));
++        assert_eq!(calls.others.lock().bytes, 0);
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn busy_typing_does_not_push_out_the_name_of_a_payment() {
++        let calls = Calls::default();
++        let small = answer("1").await;
++        first(begin(&calls, "payment")).0.finish(small.clone());
++        tokio::time::advance(Duration::from_secs(1)).await;
++        for n in 0..=MAX_CALLS {
++            first(
++                calls
++                    .begin("terminal.input", &format!("k{n}"), b"x")
++                    .unwrap(),
++            )
++            .0
++            .finish(small.clone());
++        }
++        again(begin(&calls, "payment"));
++        assert!(calls.keys.lock().calls.len() <= MAX_CALLS);
++    }
++
++    #[test]
++    fn names() {
++        let mut headers = HeaderMap::new();
++        assert_eq!(call_id(&headers).unwrap(), None);
++        for (name, fine) in [
++            ("0f3a-B_9", true),
++            (&*"a".repeat(64), true),
++            (&*"a".repeat(65), false),
++            ("", false),
++            ("a b", false),
++            ("a\u{e9}", false),
++        ] {
++            headers.insert(
++                CALL_HEADER,
++                axum::http::HeaderValue::from_bytes(name.as_bytes()).unwrap(),
++            );
++            assert_eq!(call_id(&headers).is_ok(), fine, "{name:?}");
++        }
++    }
++}
+diff --git a/crates/nocturne-server/src/envelope.rs b/crates/nocturne-server/src/envelope.rs
+index 3aa0052..d7cbc11 100644
+--- a/crates/nocturne-server/src/envelope.rs
++++ b/crates/nocturne-server/src/envelope.rs
+@@ -28,6 +28,7 @@ pub(crate) struct ApiError {
+     status: StatusCode,
+     code: &'static str,
+     message: String,
++    details: Option<Value>,
+     header: Option<(HeaderName, HeaderValue)>,
+ }
+ 
+@@ -37,6 +38,7 @@ impl ApiError {
+             status,
+             code,
+             message: message.into(),
++            details: None,
+             header: None,
+         }
+     }
+@@ -80,6 +82,16 @@ impl ApiError {
+         }
+     }
+ 
++    /// `409`: the request was carried out before, and how it ended is not known
++    /// any more. Not the code `conflict`, which an application error means
++    /// differently: a screen reads that as "it was refused, nothing was done".
++    pub(crate) fn outcome_unknown(message: impl Into<String>) -> ApiError {
++        ApiError {
++            details: Some(json!({"outcome": "unknown"})),
++            ..ApiError::new(StatusCode::CONFLICT, "timeout", message)
++        }
++    }
++
+     /// `503`: the server cannot take this on right now.
+     pub(crate) fn unavailable(message: impl Into<String>) -> ApiError {
+         ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
+@@ -93,7 +105,11 @@ impl ApiError {
+ 
+ impl IntoResponse for ApiError {
+     fn into_response(self) -> Response {
+-        let body = json!({"ok": false, "error": {"code": self.code, "message": self.message}});
++        let mut error = json!({"code": self.code, "message": self.message});
++        if let Some(details) = self.details {
++            error["details"] = details;
++        }
++        let body = json!({"ok": false, "error": error});
+         let mut response = (self.status, Json(body)).into_response();
+         if let Some((name, value)) = self.header {
+             response.headers_mut().insert(name, value);
+@@ -150,6 +166,7 @@ mod tests {
+             (ApiError::forbidden("no"), 403, "forbidden"),
+             (ApiError::not_found("where"), 404, "not_found"),
+             (ApiError::method_not_allowed("POST", "how"), 405, "invalid"),
++            (ApiError::outcome_unknown("again"), 409, "timeout"),
+             (ApiError::unavailable("later"), 503, "unavailable"),
+             (ApiError::internal("oops"), 500, "internal"),
+         ];
+diff --git a/crates/nocturne-server/src/events.rs b/crates/nocturne-server/src/events.rs
+index 0a35140..7b8f372 100644
+--- a/crates/nocturne-server/src/events.rs
++++ b/crates/nocturne-server/src/events.rs
+@@ -3,7 +3,13 @@
+ //! Each text frame is one event, `{"topic", "payload", "at"}`. The server
+ //! never expects anything from the client except proof of life: it pings on
+ //! a fixed interval and drops a client that stays silent for too long.
++//!
++//! A page in a browser sees no pings, so it cannot tell a quiet stream from a
++//! dead one. One that asks for it (`?heartbeat=1`) also gets a small text
++//! frame whenever nothing else was sent for a while, and at once when it sends
++//! the word `heartbeat`.
+ 
++use std::sync::Arc;
+ use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ 
+ use axum::extract::rejection::QueryRejection;
+@@ -15,27 +21,59 @@ use futures::{Sink, SinkExt, Stream, StreamExt};
+ use nocturne_suite::Event;
+ use serde::Deserialize;
+ use serde_json::json;
++use tokio::sync::Notify;
+ use tokio::sync::broadcast::{self, error::RecvError};
+ use tokio::time::{Instant, MissedTickBehavior};
+ use tokio_util::sync::CancellationToken;
+ 
+ use crate::envelope::ApiError;
+ use crate::options::Timing;
++use crate::pulse::Pulse;
+ use crate::state::Shared;
+ use crate::text::printable;
+ 
+ /// The topic of the notice sent when events were dropped for a slow client.
+ const LAGGED_TOPIC: &str = "events.lagged";
+ 
+-/// Clients have nothing to say on this socket; anything bigger is not ours.
++/// The topic of the frame that says the stream is alive.
++const HEARTBEAT_TOPIC: &str = "events.heartbeat";
++
++/// What a client sends to have a heartbeat now instead of at the next interval.
++const HEARTBEAT_ASKED: &str = "heartbeat";
++
++/// An event larger than this is announced before it is sent. A page sees a
++/// frame only once all of it has arrived, and over a slow line (a kilobyte in a
++/// second) a large one would pass for silence.
++const ANNOUNCED_BYTES: usize = 4 * 1024;
++
++/// Clients have next to nothing to say on this socket; anything bigger is not ours.
+ const MAX_CLIENT_MESSAGE_BYTES: usize = 64 * 1024;
+ 
++/// A timer later than this was held up, and the silence it measured proves nothing.
++const LATE: Duration = Duration::from_secs(1);
++
+ /// How long the closing handshake may take before the socket is simply dropped.
+ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+ 
+ #[derive(Deserialize)]
+ pub(crate) struct EventsQuery {
+     topics: Option<String>,
++    heartbeat: Option<String>,
++}
++
++/// Whether the client asked for heartbeats. Only a client that did gets them:
++/// a script that reads one frame and takes it for the event it asked for must
++/// not be handed something else.
++fn wants_heartbeat(value: Option<&str>) -> Result<bool, ApiError> {
++    match value {
++        None | Some("0" | "false") => Ok(false),
++        Some("1" | "true") => Ok(true),
++        Some(other) => Err(ApiError::invalid(format!(
++            "`heartbeat={}` is not understood: use `heartbeat=1` to be sent a sign of life when \
++             nothing else happens, or leave it out",
++            printable(other, 64)
++        ))),
++    }
+ }
+ 
+ /// The upgrade handler. Authentication has already happened in middleware.
+@@ -44,15 +82,16 @@ pub(crate) async fn connect(
+     query: Result<Query<EventsQuery>, QueryRejection>,
+     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+ ) -> Response {
+-    let filter = match query {
+-        Ok(Query(query)) => TopicFilter::parse(query.topics.as_deref()),
++    let wanted = match query {
++        Ok(Query(query)) => TopicFilter::parse(query.topics.as_deref())
++            .and_then(|filter| Ok((filter, wants_heartbeat(query.heartbeat.as_deref())?))),
+         Err(rejection) => Err(ApiError::invalid(format!(
+             "the query string of the event stream address is not valid: {}",
+             rejection.body_text()
+         ))),
+     };
+-    let filter = match filter {
+-        Ok(filter) => filter,
++    let (filter, heartbeat) = match wanted {
++        Ok(wanted) => wanted,
+         Err(refusal) => return refusal.into_response(),
+     };
+     let upgrade = match upgrade {
+@@ -72,6 +111,15 @@ pub(crate) async fn connect(
+     if state.shutdown.is_cancelled() {
+         return ApiError::unavailable("the server is shutting down").into_response();
+     }
++    if !state.pulse.beats() {
++        // A stream opened now would say "connected" and carry nothing.
++        return ApiError::unavailable(format!(
++            "the engine has not answered for {} s, so there are no events to send; the server's \
++             log says more",
++            state.pulse.patience().as_secs()
++        ))
++        .into_response();
++    }
+     let Ok(slot) = state.event_streams.clone().try_acquire_owned() else {
+         return ApiError::unavailable(
+             "too many event streams are open on this server; close unused Nocturne tabs",
+@@ -84,6 +132,7 @@ pub(crate) async fn connect(
+     let events = state.app.subscribe();
+     let in_flight = state.in_flight.enter();
+     let timing = state.timing;
++    let pulse = heartbeat.then(|| state.pulse.clone());
+     let shutdown = state.shutdown.clone();
+     upgrade
+         .max_message_size(MAX_CLIENT_MESSAGE_BYTES)
+@@ -92,7 +141,7 @@ pub(crate) async fn connect(
+         .on_upgrade(move |socket| async move {
+             let _slot = slot;
+             let _in_flight = in_flight;
+-            run(socket, events, filter, timing, shutdown).await;
++            run(socket, events, filter, timing, pulse, shutdown).await;
+         })
+ }
+ 
+@@ -157,25 +206,37 @@ enum Ended {
+     Lost,
+ }
+ 
+-/// Serve one event stream until it ends, then close the socket.
++/// Serve one event stream until it ends, then close the socket. With a
++/// `pulse`, the client is sent heartbeats for as long as it beats.
+ pub(crate) async fn run<S, E>(
+     socket: S,
+     mut events: broadcast::Receiver<Event>,
+     filter: TopicFilter,
+     timing: Timing,
++    pulse: Option<Arc<Pulse>>,
+     shutdown: CancellationToken,
+ ) where
+     S: Stream<Item = Result<Message, E>> + Sink<Message>,
+ {
+     let (mut sink, mut stream) = socket.split();
++    // Holds one question at most, so a client that keeps asking queues nothing.
++    let asked = Notify::new();
++    let mut heart = pulse.as_deref().map(|pulse| Heart {
++        pulse,
++        asked: &asked,
++        interval: timing.heartbeat_interval,
++        // The first frame goes out at once: until it has one, a page does not
++        // know that it may expect any.
++        due: Instant::now(),
++    });
+     // Reading and writing are independent futures polled side by side, so a
+     // client that stopped reading (writes block) is still timed out, and one
+     // that only reads slowly keeps getting credit for its pongs.
+     let ended = tokio::select! {
+         biased;
+         _ = shutdown.cancelled() => Ended::Shutdown,
+-        ended = watch_peer(&mut stream, timing.ws_idle_timeout) => ended,
+-        ended = forward(&mut sink, &mut events, &filter, timing.ws_ping_interval) => ended,
++        ended = watch_peer(&mut stream, timing.ws_idle_timeout, &asked) => ended,
++        ended = forward(&mut sink, &mut events, &filter, timing.ws_ping_interval, heart.as_mut()) => ended,
+     };
+ 
+     let farewell = match ended {
+@@ -216,27 +277,82 @@ pub(crate) async fn run<S, E>(
+ }
+ 
+ /// Read from the client until it closes, disappears or stays silent too long.
+-async fn watch_peer<R, E>(stream: &mut R, idle_timeout: Duration) -> Ended
++async fn watch_peer<R, E>(stream: &mut R, idle_timeout: Duration, asked: &Notify) -> Ended
+ where
+     R: Stream<Item = Result<Message, E>> + Unpin,
+ {
+     loop {
++        let listening_since = Instant::now();
+         match tokio::time::timeout(idle_timeout, stream.next()).await {
++            // This computer slept, or was too busy to listen: what the client
++            // said meanwhile may be waiting right here, and one on the same
++            // computer slept as well. On Windows the clock goes on in a sleep,
++            // and without this every page would flicker to offline at each wake.
++            Err(_) if listening_since.elapsed() >= idle_timeout + LATE => {}
+             Err(_) => return Ended::Silent,
+             Ok(None | Some(Err(_))) => return Ended::Lost,
+             Ok(Some(Ok(Message::Close(_)))) => return Ended::ClosedByPeer,
++            Ok(Some(Ok(Message::Text(text)))) if text.as_str() == HEARTBEAT_ASKED => {
++                asked.notify_one();
++            }
+             // Pongs, pings and anything else: the client is alive.
+             Ok(Some(Ok(_))) => {}
+         }
+     }
+ }
+ 
+-/// Write events and pings to the client until the socket fails.
++/// When the next heartbeat of one stream goes out, and whether it may.
++struct Heart<'a> {
++    pulse: &'a Pulse,
++    asked: &'a Notify,
++    interval: Duration,
++    due: Instant,
++}
++
++impl Heart<'_> {
++    /// Resolves when a heartbeat is due: nothing was sent for the interval, or
++    /// the client asked.
++    async fn due(&self) {
++        tokio::select! {
++            _ = tokio::time::sleep_until(self.due) => {}
++            _ = self.asked.notified() => {}
++        }
++    }
++
++    fn postpone(&mut self) {
++        self.due = Instant::now() + self.interval;
++    }
++
++    /// The engine does not answer, so nothing may be said now. Looked at again
++    /// sooner than after a whole interval: a computer that wakes from sleep
++    /// finds the last answer old and has the next one a moment later, and a
++    /// page that asked meanwhile waits no longer than an interval.
++    fn hold_back(&mut self) {
++        self.due = Instant::now() + self.interval / 5;
++    }
++
++    /// The frame. It carries the interval, so that no client needs a number of
++    /// its own, and the size of a large event that follows right behind it.
++    fn frame(&self, next_bytes: Option<usize>) -> Message {
++        let mut payload = json!({"interval_ms": self.interval.as_millis() as u64});
++        if let Some(bytes) = next_bytes {
++            payload["next_bytes"] = json!(bytes);
++        }
++        Message::Text(
++            json!({"topic": HEARTBEAT_TOPIC, "payload": payload, "at": now_ms()})
++                .to_string()
++                .into(),
++        )
++    }
++}
++
++/// Write events, heartbeats and pings to the client until the socket fails.
+ async fn forward<W>(
+     sink: &mut W,
+     events: &mut broadcast::Receiver<Event>,
+     filter: &TopicFilter,
+     ping_interval: Duration,
++    mut heart: Option<&mut Heart<'_>>,
+ ) -> Ended
+ where
+     W: Sink<Message> + Unpin,
+@@ -246,6 +362,22 @@ where
+     loop {
+         let frame = tokio::select! {
+             _ = ping.tick() => Message::Ping(Default::default()),
++            // In the loop that takes events off the bus, not in a task beside
++            // it: a heartbeat says that whoever would bring an alert is at work.
++            _ = async {
++                match &heart {
++                    Some(heart) => heart.due().await,
++                    None => std::future::pending().await,
++                }
++            } => match &mut heart {
++                Some(heart) if heart.pulse.beats() => heart.frame(None),
++                // The engine does not answer. Silence is how the page finds out.
++                Some(heart) => {
++                    heart.hold_back();
++                    continue;
++                }
++                None => continue,
++            },
+             received = events.recv() => match received {
+                 Ok(event) if filter.matches(&event.topic) => match serde_json::to_string(&event) {
+                     Ok(text) => Message::Text(text.into()),
+@@ -262,17 +394,36 @@ where
+                 Err(RecvError::Closed) => return Ended::Shutdown,
+             },
+         };
++        let text_bytes = match &frame {
++            Message::Text(text) => text.len(),
++            _ => 0,
++        };
++        if let Some(heart) = &heart
++            && text_bytes > ANNOUNCED_BYTES
++            && sink.send(heart.frame(Some(text_bytes))).await.is_err()
++        {
++            return Ended::Lost;
++        }
+         if sink.send(frame).await.is_err() {
+             return Ended::Lost;
+         }
++        // A page sees no pings, so only a text frame counts as a sign of life.
++        if let Some(heart) = &mut heart
++            && text_bytes > 0
++        {
++            heart.postpone();
++        }
+     }
+ }
+ 
+ fn lagged_notice(missed: u64) -> String {
+-    let at = SystemTime::now()
++    json!({"topic": LAGGED_TOPIC, "payload": {"missed": missed}, "at": now_ms()}).to_string()
++}
++
++fn now_ms() -> i64 {
++    SystemTime::now()
+         .duration_since(UNIX_EPOCH)
+-        .map_or(0, |since_epoch| since_epoch.as_millis() as i64);
+-    json!({"topic": LAGGED_TOPIC, "payload": {"missed": missed}, "at": at}).to_string()
++        .map_or(0, |since_epoch| since_epoch.as_millis() as i64)
+ }
+ 
+ #[cfg(test)]
+@@ -342,6 +493,22 @@ mod tests {
+     impl Session {
+         /// `backlog` is how many frames the client's side buffers; beyond it the server's writes block.
+         fn start(topics: Option<&str>, bus_capacity: usize, backlog: usize) -> Session {
++            Session::start_with(topics, bus_capacity, backlog, None)
++        }
++
++        /// A session of a client that asked for heartbeats, from an engine that
++        /// stays alive unless the test holds on to its pulse and says otherwise.
++        fn beating(topics: Option<&str>) -> Session {
++            let pulse = Arc::new(Pulse::new(Duration::from_secs(1_000_000)));
++            Session::start_with(topics, 64, 64, Some(pulse))
++        }
++
++        fn start_with(
++            topics: Option<&str>,
++            bus_capacity: usize,
++            backlog: usize,
++            pulse: Option<Arc<Pulse>>,
++        ) -> Session {
+             let (bus, events) = broadcast::channel(bus_capacity);
+             let (send, from_client) = mpsc::unbounded();
+             let (to_client, receive) = mpsc::channel(backlog);
+@@ -354,6 +521,7 @@ mod tests {
+                 events,
+                 TopicFilter::parse(topics).unwrap(),
+                 Timing::default(),
++                pulse,
+                 shutdown.clone(),
+             ));
+             Session {
+@@ -387,6 +555,29 @@ mod tests {
+             }
+         }
+ 
++        /// The next text frame as JSON. Pings are answered on the way.
++        async fn beyond_pings(&mut self) -> Value {
++            loop {
++                match self.frame().await {
++                    Some(Message::Ping(_)) => self.pong(),
++                    Some(Message::Text(text)) => return serde_json::from_str(&text).unwrap(),
++                    other => panic!("expected a text frame, got {other:?}"),
++                }
++            }
++        }
++
++        async fn heartbeat(&mut self) -> Value {
++            let frame = self.beyond_pings().await;
++            assert_eq!(frame["topic"], "events.heartbeat", "{frame}");
++            frame["payload"].clone()
++        }
++
++        fn ask(&self) {
++            self.send
++                .unbounded_send(Message::Text("heartbeat".into()))
++                .unwrap();
++        }
++
+         fn seconds(&self) -> u64 {
+             self.started.elapsed().as_secs()
+         }
+@@ -548,6 +739,36 @@ mod tests {
+         ended(session.task).await;
+     }
+ 
++    #[tokio::test(start_paused = true)]
++    async fn a_client_is_not_dropped_for_the_time_the_server_itself_slept() {
++        let mut session = Session::start(None, 64, 64);
++        tokio::time::sleep(Duration::from_secs(5)).await;
++        // Eight hours go by at once: no timer fired meanwhile, and all are late.
++        tokio::time::advance(Duration::from_secs(8 * 3600)).await;
++        assert_eq!(
++            session.frame().await,
++            Some(Message::Ping(Default::default())),
++            "it is asked first"
++        );
++        session.pong();
++        tokio::time::sleep(Duration::from_secs(50)).await;
++        assert!(!session.task.is_finished());
++
++        // One that says nothing afterwards either is dropped as ever.
++        let silent_since = session.started.elapsed() - Duration::from_secs(50);
++        loop {
++            match session.frame().await {
++                Some(Message::Ping(_)) => {}
++                Some(Message::Close(Some(frame))) => break assert_eq!(frame.code, 1008),
++                other => panic!("unexpected {other:?}"),
++            }
++        }
++        assert_eq!(
++            session.started.elapsed() - silent_since,
++            Duration::from_secs(60)
++        );
++    }
++
+     #[tokio::test(start_paused = true)]
+     async fn any_frame_from_the_client_restarts_the_idle_clock() {
+         let mut session = Session::start(None, 16, 16);
+@@ -639,4 +860,189 @@ mod tests {
+             Duration::from_secs(5) + CLOSE_TIMEOUT
+         );
+     }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_quiet_stream_says_every_5_seconds_that_it_is_alive_and_how_often_it_will() {
++        // The filter matches nothing: what is part of the transport is not filtered.
++        let mut session = Session::beating(Some("nothing.matches"));
++        for round in 0..10 {
++            assert_eq!(session.heartbeat().await, json!({"interval_ms": 5000}));
++            assert_eq!(
++                session.seconds(),
++                5 * round,
++                "the first at once, then on time"
++            );
++        }
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_heartbeat_has_the_shape_of_every_other_frame() {
++        let mut session = Session::beating(None);
++        let frame = session.beyond_pings().await;
++        let mut fields: Vec<&str> = frame
++            .as_object()
++            .unwrap()
++            .keys()
++            .map(String::as_str)
++            .collect();
++        fields.sort_unstable();
++        assert_eq!(fields, ["at", "payload", "topic"]);
++        let at = frame["at"].as_i64().unwrap();
++        assert!((now_ms() - 60_000..=now_ms()).contains(&at), "{at}");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_client_that_did_not_ask_for_heartbeats_never_gets_one() {
++        let mut session = Session::start(None, 16, 64);
++        session.ask();
++        for _ in 0..10 {
++            assert_eq!(
++                session.frame().await,
++                Some(Message::Ping(Default::default()))
++            );
++            session.pong();
++        }
++        assert_eq!(session.seconds(), 200);
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn an_event_is_sign_of_life_enough_and_one_that_was_filtered_away_is_none() {
++        let mut session = Session::beating(Some("seen"));
++        session.heartbeat().await;
++
++        tokio::time::sleep(Duration::from_secs(3)).await;
++        session.publish("seen", json!(1), 1);
++        assert_eq!(session.beyond_pings().await["topic"], "seen");
++        assert_eq!(session.seconds(), 3);
++        session.heartbeat().await;
++        assert_eq!(session.seconds(), 8, "5 s after the event, not at 5 s");
++
++        tokio::time::sleep(Duration::from_secs(3)).await;
++        session.publish("not.seen", json!(2), 2);
++        session.heartbeat().await;
++        assert_eq!(session.seconds(), 13, "the page saw nothing at 11 s");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_ping_does_not_put_the_heartbeat_off() {
++        let mut session = Session::beating(None);
++        let mut beats = Vec::new();
++        while session.seconds() < 60 {
++            session.heartbeat().await;
++            beats.push(session.seconds());
++        }
++        assert_eq!(beats, (0..=12).map(|n| n * 5).collect::<Vec<u64>>());
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_client_that_asks_is_answered_at_once_and_not_once_for_each_question() {
++        let mut session = Session::beating(None);
++        session.heartbeat().await;
++        tokio::time::sleep(Duration::from_secs(2)).await;
++        for _ in 0..1_000 {
++            session.ask();
++        }
++        session.heartbeat().await;
++        assert_eq!(session.seconds(), 2);
++        // All thousand were on the table before the first was looked at.
++        let mut answers = 1;
++        loop {
++            session.heartbeat().await;
++            if session.seconds() > 2 {
++                break;
++            }
++            answers += 1;
++        }
++        assert!(answers <= 2, "{answers} answers");
++        assert_eq!(session.seconds(), 7);
++
++        session
++            .send
++            .unbounded_send(Message::Text("something else".into()))
++            .unwrap();
++        session.heartbeat().await;
++        assert_eq!(session.seconds(), 12, "other words are still ignored");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn an_engine_that_does_not_answer_makes_the_stream_silent_until_it_does() {
++        let pulse = Arc::new(Pulse::new(Duration::from_secs(30)));
++        let mut session = Session::start_with(None, 64, 64, Some(pulse.clone()));
++        let mut last = 0;
++        // Nobody marks the pulse: the engine is stuck from the start.
++        let silent = loop {
++            match tokio::time::timeout(Duration::from_secs(60), session.frame()).await {
++                Ok(Some(Message::Ping(_))) => session.pong(),
++                Ok(Some(Message::Text(_))) => last = session.seconds(),
++                other => panic!("unexpected {other:?}"),
++            }
++            if session.seconds() >= 100 {
++                break session.seconds();
++            }
++        };
++        assert_eq!(last, 25, "the last heartbeat before the 30 s were over");
++        session.ask();
++        tokio::time::sleep(Duration::from_secs(1)).await;
++        assert!(
++            session.receive.try_recv().is_err(),
++            "asking does not help either"
++        );
++        assert!(silent >= 100 && !session.task.is_finished());
++
++        pulse.answered();
++        session.heartbeat().await;
++        assert!(session.seconds() <= silent + 6, "{}", session.seconds());
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_question_put_just_before_the_engine_answers_again_is_not_lost() {
++        // A computer that wakes from sleep: the last answer is old, the page
++        // asks at once and waits 5 s, and the engine answers a moment later.
++        let pulse = Arc::new(Pulse::new(Duration::from_secs(3)));
++        let mut session = Session::start_with(None, 64, 64, Some(pulse.clone()));
++        session.heartbeat().await;
++        tokio::time::sleep(Duration::from_millis(5_500)).await;
++        session.ask();
++        tokio::time::sleep(Duration::from_millis(100)).await;
++        pulse.answered();
++        let answer = tokio::time::timeout(Duration::from_millis(1_100), session.heartbeat()).await;
++        assert!(answer.is_ok(), "the page has taken the stream for dead");
++    }
++
++    #[tokio::test(start_paused = true)]
++    async fn a_large_event_is_announced_with_its_size() {
++        let mut session = Session::beating(None);
++        session.heartbeat().await;
++        session.publish("small", json!("x".repeat(1_000)), 1);
++        session.publish("large", json!("x".repeat(200_000)), 2);
++        assert_eq!(session.beyond_pings().await["topic"], "small");
++        let announced = session.heartbeat().await;
++        let Some(Message::Text(large)) = session.frame().await else {
++            panic!("the event follows its announcement");
++        };
++        assert_eq!(
++            announced,
++            json!({"interval_ms": 5000, "next_bytes": large.len()})
++        );
++
++        let mut plain = Session::start(None, 16, 16);
++        plain.publish("large", json!("x".repeat(200_000)), 2);
++        assert_eq!(plain.json().await["topic"], "large");
++    }
++
++    #[test]
++    fn whether_heartbeats_are_wanted() {
++        for (value, wanted) in [
++            (None, false),
++            (Some("0"), false),
++            (Some("false"), false),
++            (Some("1"), true),
++            (Some("true"), true),
++        ] {
++            assert_eq!(wants_heartbeat(value).unwrap(), wanted, "{value:?}");
++        }
++        for bad in ["", "yes", "5"] {
++            assert!(wants_heartbeat(Some(bad)).is_err(), "{bad:?}");
++        }
++    }
+ }
+diff --git a/crates/nocturne-server/src/lib.rs b/crates/nocturne-server/src/lib.rs
+index 0711d74..0a99e41 100644
+--- a/crates/nocturne-server/src/lib.rs
++++ b/crates/nocturne-server/src/lib.rs
+@@ -34,6 +34,7 @@
+ #![forbid(unsafe_code)]
+ 
+ mod auth;
++mod calls;
+ pub mod data_dir;
+ mod envelope;
+ mod events;
+@@ -43,6 +44,7 @@ pub mod instance;
+ mod logging;
+ mod options;
+ mod private_file;
++mod pulse;
+ mod router;
+ mod rpc;
+ mod server;
+diff --git a/crates/nocturne-server/src/options.rs b/crates/nocturne-server/src/options.rs
+index cfaec81..d75ff5c 100644
+--- a/crates/nocturne-server/src/options.rs
++++ b/crates/nocturne-server/src/options.rs
+@@ -121,6 +121,12 @@ pub struct Timing {
+     pub ws_ping_interval: Duration,
+     /// A WebSocket client that sends nothing (not even a pong) for this long is dropped.
+     pub ws_idle_timeout: Duration,
++    /// A WebSocket client that asked for heartbeats gets one when nothing else
++    /// was sent to it for this long. It is told the interval in each of them.
++    pub heartbeat_interval: Duration,
++    /// How long the engine may take to answer before heartbeats stop and new
++    /// event streams are refused.
++    pub engine_patience: Duration,
+     /// How long a client may take to complete the TLS handshake and to send a
+     /// complete request head.
+     pub header_read_timeout: Duration,
+@@ -134,6 +140,8 @@ impl Default for Timing {
+         Timing {
+             ws_ping_interval: Duration::from_secs(20),
+             ws_idle_timeout: Duration::from_secs(60),
++            heartbeat_interval: Duration::from_secs(5),
++            engine_patience: Duration::from_secs(30),
+             header_read_timeout: Duration::from_secs(15),
+             shutdown_grace: Duration::from_secs(5),
+         }
+@@ -170,6 +178,8 @@ mod tests {
+         let timing = Timing::default();
+         assert_eq!(timing.ws_ping_interval, Duration::from_secs(20));
+         assert_eq!(timing.ws_idle_timeout, Duration::from_secs(60));
++        assert_eq!(timing.heartbeat_interval, Duration::from_secs(5));
++        assert_eq!(timing.engine_patience, Duration::from_secs(30));
+         assert_eq!(timing.header_read_timeout, Duration::from_secs(15));
+         assert_eq!(timing.shutdown_grace, Duration::from_secs(5));
+     }
+diff --git a/crates/nocturne-server/src/pulse.rs b/crates/nocturne-server/src/pulse.rs
+new file mode 100644
+index 0000000..2034c09
+--- /dev/null
++++ b/crates/nocturne-server/src/pulse.rs
+@@ -0,0 +1,103 @@
++//! Whether the engine behind the event streams still answers.
++//!
++//! A heartbeat sent by a socket's own task proves that the socket's task is
++//! alive, and a page that believes it goes on saying "online" in front of an
++//! engine in which nothing moves any more. So once per interval, for the whole
++//! server and not for each stream, the store is asked for nothing at all.
++//! Every feature goes through that one lock to do anything: a store that does
++//! not answer is an engine from which no alert will come.
++
++use std::time::Duration;
++
++use nocturne_suite::App;
++use tokio::sync::watch;
++use tokio::time::Instant;
++use tokio_util::sync::CancellationToken;
++
++pub(crate) struct Pulse {
++    answered: watch::Sender<Instant>,
++    /// How old the last answer may be. Generous: a store that is busy with a
++    /// long write for some seconds is an ordinary day.
++    patience: Duration,
++}
++
++impl Pulse {
++    /// The engine has just been started, which counts as an answer.
++    pub(crate) fn new(patience: Duration) -> Pulse {
++        Pulse {
++            answered: watch::Sender::new(Instant::now()),
++            patience,
++        }
++    }
++
++    pub(crate) fn beats(&self) -> bool {
++        self.answered.borrow().elapsed() < self.patience
++    }
++
++    pub(crate) fn patience(&self) -> Duration {
++        self.patience
++    }
++
++    pub(crate) fn answered(&self) {
++        self.answered.send_replace(Instant::now());
++    }
++
++    /// Ask the store every `interval` until the server shuts down.
++    pub(crate) async fn watch(&self, app: App, interval: Duration, shutdown: CancellationToken) {
++        let asking = async {
++            loop {
++                self.ask(&app).await;
++                tokio::time::sleep(interval).await;
++            }
++        };
++        tokio::select! {
++            _ = shutdown.cancelled() => {}
++            () = asking => {}
++        }
++    }
++
++    /// One question, however long its answer takes. Never a second one beside
++    /// it: each holds a thread for as long as the store is stuck.
++    async fn ask(&self, app: &App) {
++        let app = app.clone();
++        let mut question = tokio::task::spawn_blocking(move || {
++            // An error is an answer: the store is there, and says so.
++            let _ = app
++                .store()
++                .with(|connection| connection.query_row("SELECT 1", [], |_| Ok(())));
++        });
++        let outcome = match tokio::time::timeout(self.patience, &mut question).await {
++            Ok(outcome) => outcome,
++            Err(_) => {
++                tracing::error!(
++                    seconds = self.patience.as_secs(),
++                    "the engine's store does not answer: event streams fall silent and new ones \
++                     are refused until it does"
++                );
++                let outcome = question.await;
++                tracing::info!("the engine's store answers again");
++                outcome
++            }
++        };
++        if outcome.is_ok() {
++            self.answered();
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[tokio::test(start_paused = true)]
++    async fn an_answer_is_good_for_as_long_as_the_patience_lasts() {
++        let pulse = Pulse::new(Duration::from_secs(30));
++        assert!(pulse.beats());
++        tokio::time::advance(Duration::from_secs(29)).await;
++        assert!(pulse.beats());
++        tokio::time::advance(Duration::from_secs(1)).await;
++        assert!(!pulse.beats());
++        pulse.answered();
++        assert!(pulse.beats());
++    }
++}
+diff --git a/crates/nocturne-server/src/rpc.rs b/crates/nocturne-server/src/rpc.rs
+index 1490de9..a470e82 100644
+--- a/crates/nocturne-server/src/rpc.rs
++++ b/crates/nocturne-server/src/rpc.rs
+@@ -10,6 +10,7 @@ use futures::StreamExt;
+ use serde_json::{Value, json};
+ 
+ use crate::VERSION;
++use crate::calls::{self, Answer, Begun};
+ use crate::envelope::{self, ApiError};
+ use crate::logging::RpcMethod;
+ use crate::state::Shared;
+@@ -63,19 +64,58 @@ pub(crate) async fn call(State(state): State<Shared>, request: Request) -> Respo
+     }
+     let (head, body) = request.into_parts();
+     let call = match read_body(&head.headers, body).await {
+-        Ok(bytes) => parse(&bytes),
++        Ok(bytes) => parse(&bytes).map(|call| (call, bytes)),
+         Err(refusal) => Err(refusal),
+     };
+-    let (method, params) = match call {
++    let ((method, params), asked) = match call {
+         Ok(call) => call,
+         Err(refusal) => return refusal.into_response(),
+     };
+ 
+-    let mut response = dispatch(&state, method.clone(), params).await;
++    let mut response = match calls::call_id(&head.headers) {
++        Ok(None) => dispatch(&state, method.clone(), params).await,
++        Ok(Some(id)) => dispatch_once(&state, id, &asked, method.clone(), params).await,
++        Err(refusal) => refusal.into_response(),
++    };
+     response.extensions_mut().insert(RpcMethod(method));
+     response
+ }
+ 
++/// Run a call that has a name, unless one of that name was sent before; then
++/// this is the same call again, and gets the same answer.
++async fn dispatch_once(
++    state: &Shared,
++    id: &str,
++    asked: &[u8],
++    method: String,
++    params: Value,
++) -> Response {
++    let waiting = match state.calls.begin(&method, id, asked) {
++        Ok(Begun::New(ticket, waiting)) => {
++            let state = state.clone();
++            // Counted from here on, so that a shutdown does not overlook it.
++            let in_flight = state.in_flight.enter();
++            // A task, because whoever sent the call again waits for this one,
++            // and the connection of the first may be gone by then.
++            tokio::spawn(async move {
++                let _in_flight = in_flight;
++                let response = dispatch(&state, method, params).await;
++                ticket.finish(Answer::of(response).await);
++            });
++            waiting
++        }
++        Ok(Begun::Again(waiting)) => {
++            tracing::info!(
++                rpc = %printable(&method, 96),
++                "the browser sent a call a second time; it is carried out once"
++            );
++            waiting
++        }
++        Err(refusal) => return refusal.into_response(),
++    };
++    waiting.answer().await
++}
++
+ /// Run the call and wrap its outcome in the envelope.
+ async fn dispatch(state: &Shared, method: String, params: Value) -> Response {
+     let app = state.app.clone();
+diff --git a/crates/nocturne-server/src/server.rs b/crates/nocturne-server/src/server.rs
+index fdabd9a..ad72ad7 100644
+--- a/crates/nocturne-server/src/server.rs
++++ b/crates/nocturne-server/src/server.rs
+@@ -17,9 +17,10 @@ use axum::response::Response;
+ use hyper::body::Incoming;
+ use hyper::server::conn::{http1, http2};
+ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+-use nocturne_suite::App;
++use nocturne_suite::{App, Event};
+ use tokio::io::{AsyncReadExt, AsyncWriteExt};
+ use tokio::net::{TcpListener, TcpStream};
++use tokio::sync::broadcast::{self, error::RecvError};
+ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+ use tokio::task::{JoinHandle, JoinSet};
+ use tokio_rustls::TlsAcceptor;
+@@ -27,6 +28,7 @@ use tokio_rustls::server::TlsStream;
+ use tokio_util::sync::CancellationToken;
+ use tower::ServiceExt;
+ 
++use crate::calls::Calls;
+ use crate::guard::{OriginPolicy, Scheme};
+ use crate::options::{ServerOptions, Timing, is_loopback};
+ use crate::state::{InFlight, ServerState};
+@@ -156,7 +158,7 @@ pub async fn serve_with_timing(
+ 
+     let shutdown = CancellationToken::new();
+     let state = ServerState::new(
+-        app,
++        app.clone(),
+         &options.token,
+         OriginPolicy::new(scheme, local_addr),
+         ui,
+@@ -164,6 +166,18 @@ pub async fn serve_with_timing(
+         shutdown.clone(),
+     );
+     let in_flight = state.in_flight.clone();
++    let pulse = state.pulse.clone();
++    let stop_asking = shutdown.clone();
++    tokio::spawn(async move {
++        pulse
++            .watch(app, timing.heartbeat_interval, stop_asking)
++            .await;
++    });
++    tokio::spawn(forget_when_locked(
++        state.app.subscribe(),
++        state.calls.clone(),
++        shutdown.clone(),
++    ));
+     let connections = Arc::new(Connections {
+         router: router::build(state),
+         tls: tls_config.map(TlsAcceptor::from),
+@@ -207,6 +221,30 @@ struct Connections {
+     shutdown: CancellationToken,
+ }
+ 
++/// The answers kept for calls that are sent twice may hold what was read while
++/// the vault was open. Once it is locked, by whatever way, none of them stays.
++async fn forget_when_locked(
++    mut events: broadcast::Receiver<Event>,
++    calls: Calls,
++    shutdown: CancellationToken,
++) {
++    loop {
++        let event = tokio::select! {
++            _ = shutdown.cancelled() => return,
++            event = events.recv() => event,
++        };
++        match event {
++            Ok(event) if event.topic == "vault.changed" && event.payload["state"] == "locked" => {
++                calls.forget_answers();
++            }
++            Ok(_) => {}
++            // It may have been among them.
++            Err(RecvError::Lagged(_)) => calls.forget_answers(),
++            Err(RecvError::Closed) => return,
++        }
++    }
++}
++
+ async fn accept_loop(listener: TcpListener, connections: Arc<Connections>, in_flight: InFlight) {
+     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+     let mut tasks = JoinSet::new();
+@@ -468,3 +506,39 @@ async fn drive<C>(
+         tracing::debug!(%remote, %err, "connection ended with an error");
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::calls::{Answer, Begun};
++    use axum::response::IntoResponse;
++    use serde_json::json;
++
++    /// Who cannot keep up with the events is told how many it missed, not which.
++    #[tokio::test]
++    async fn a_lock_that_was_missed_among_dropped_events_counts_as_one() {
++        let calls = Calls::default();
++        let begin = || calls.begin("devices.create", "a", b"body").unwrap();
++        let Begun::New(ticket, _) = begin() else {
++            panic!("nothing was called yet");
++        };
++        ticket.finish(Answer::of("kept".into_response()).await);
++
++        let (bus, events) = broadcast::channel(1);
++        for topic in ["vault.changed", "devices.changed"] {
++            bus.send(Event {
++                topic: topic.to_owned(),
++                payload: json!({"state": "locked"}),
++                at: 1,
++            })
++            .unwrap();
++        }
++        drop(bus);
++        forget_when_locked(events, calls.clone(), CancellationToken::new()).await;
++
++        let Begun::Again(waiting) = begin() else {
++            panic!("it would be carried out twice");
++        };
++        assert_eq!(waiting.answer().await.status(), 409);
++    }
++}
+diff --git a/crates/nocturne-server/src/state.rs b/crates/nocturne-server/src/state.rs
+index 2e7b2c7..e09e5d4 100644
+--- a/crates/nocturne-server/src/state.rs
++++ b/crates/nocturne-server/src/state.rs
+@@ -7,8 +7,10 @@ use tokio::sync::{Semaphore, watch};
+ use tokio_util::sync::CancellationToken;
+ 
+ use crate::auth::TokenCheck;
++use crate::calls::Calls;
+ use crate::guard::OriginPolicy;
+ use crate::options::Timing;
++use crate::pulse::Pulse;
+ use crate::ui::UiSource;
+ 
+ /// More event streams than this at once is a client bug, not a busy day.
+@@ -22,10 +24,14 @@ pub(crate) struct ServerState {
+     pub(crate) origin: OriginPolicy,
+     pub(crate) ui: UiSource,
+     pub(crate) timing: Timing,
++    /// Whether the engine answers; what heartbeats rest on.
++    pub(crate) pulse: Arc<Pulse>,
+     /// Cancelled when the server starts shutting down.
+     pub(crate) shutdown: CancellationToken,
+     /// RPC calls and event streams that outlive the connection that started them.
+     pub(crate) in_flight: InFlight,
++    /// The calls that must not be carried out twice.
++    pub(crate) calls: Calls,
+     pub(crate) event_streams: Arc<Semaphore>,
+ }
+ 
+@@ -44,8 +50,10 @@ impl ServerState {
+             origin,
+             ui,
+             timing,
++            pulse: Arc::new(Pulse::new(timing.engine_patience)),
+             shutdown,
+             in_flight: InFlight::default(),
++            calls: Calls::default(),
+             event_streams: Arc::new(Semaphore::new(MAX_EVENT_STREAMS)),
+         })
+     }
+diff --git a/crates/nocturne-server/tests/it/events.rs b/crates/nocturne-server/tests/it/events.rs
+index 86f6f6f..af919fd 100644
+--- a/crates/nocturne-server/tests/it/events.rs
++++ b/crates/nocturne-server/tests/it/events.rs
+@@ -455,3 +455,117 @@ async fn a_plain_get_on_the_event_stream_explains_itself() {
+     );
+     server.shutdown().await;
+ }
++
++/// Heartbeats fast enough to wait for.
++fn fast_heartbeat() -> Timing {
++    Timing {
++        heartbeat_interval: Duration::from_millis(200),
++        engine_patience: Duration::from_millis(700),
++        ..Timing::default()
++    }
++}
++
++#[tokio::test]
++async fn a_page_that_asks_for_heartbeats_hears_them_between_the_events_whatever_its_filter() {
++    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
++    let mut socket = server.events("topics=wanted.*&heartbeat=1").await;
++
++    for _ in 0..3 {
++        let frame = next_event(&mut socket).await;
++        assert_eq!(frame["topic"], "events.heartbeat");
++        assert_eq!(frame["payload"], json!({"interval_ms": 200}));
++    }
++    server.app.publish("wanted.one", &json!(1));
++    assert_eq!(
++        next_event_on(&mut socket, "wanted.one").await["payload"],
++        1,
++        "events still arrive"
++    );
++    server.shutdown().await;
++}
++
++#[tokio::test]
++async fn the_word_heartbeat_is_answered_at_once() {
++    // The documented interval: whatever answers within a second was asked for.
++    let server = TestServer::start().await;
++    let mut socket = server.events("topics=nothing&heartbeat=1").await;
++    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
++
++    let asked = Instant::now();
++    socket
++        .send(Message::Text("heartbeat".into()))
++        .await
++        .unwrap();
++    let frame = next_event(&mut socket).await;
++    assert_eq!(frame["topic"], "events.heartbeat");
++    assert_eq!(frame["payload"], json!({"interval_ms": 5000}));
++    assert!(
++        asked.elapsed() < Duration::from_secs(4),
++        "{:?}",
++        asked.elapsed()
++    );
++    server.shutdown().await;
++}
++
++#[tokio::test]
++async fn a_script_that_did_not_ask_reads_events_and_nothing_else() {
++    let server = TestServer::start_with(|_| {}, fast_heartbeat()).await;
++    let mut socket = server.events("topics=wanted").await;
++    tokio::time::sleep(Duration::from_millis(900)).await;
++    server.app.publish("wanted", &json!("the first frame"));
++    assert_eq!(next_event(&mut socket).await["payload"], "the first frame");
++
++    let url = server.ws_url(&format!(
++        "/api/events?token={}&heartbeat=soon",
++        server.token
++    ));
++    let (status, _, body) = refusal(ws_connect(&url, &[]).await);
++    assert_eq!((status, &body["error"]["code"]), (400, &json!("invalid")));
++    server.shutdown().await;
++}
++
++// The core alone: a feature that wants the store while it is held keeps the
++// thread it runs on, and with it whatever else the runtime had to do there.
++// That is silence, too, but not the silence this is about.
++#[tokio::test]
++async fn an_engine_whose_store_is_stuck_does_not_look_alive() {
++    let server = TestServer::start_core(fast_heartbeat()).await;
++    let mut socket = server.events("topics=nothing&heartbeat=1").await;
++    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
++
++    // Somebody takes the store's lock and does not give it back.
++    let (let_go, held) = std::sync::mpsc::channel::<()>();
++    let (holding, is_held) = tokio::sync::oneshot::channel();
++    let app = server.app.clone();
++    let holder = std::thread::spawn(move || {
++        let _ = app.store().with(|_| {
++            let _ = holding.send(());
++            let _ = held.recv();
++            Ok(())
++        });
++    });
++    within("the lock", is_held).await.unwrap();
++
++    // The socket is open and its task is well; the heartbeats stop all the same.
++    within("the silence", async {
++        while tokio::time::timeout(Duration::from_millis(1_500), next_event(&mut socket))
++            .await
++            .is_ok()
++        {}
++    })
++    .await;
++    let url = server.ws_url(&format!("/api/events?token={}", server.token));
++    let (status, _, body) = refusal(ws_connect(&url, &[]).await);
++    assert_eq!(
++        (status, &body["error"]["code"]),
++        (503, &json!("unavailable")),
++        "a new stream would carry nothing either: {body}"
++    );
++
++    let_go.send(()).unwrap();
++    holder.join().unwrap();
++    assert_eq!(next_event(&mut socket).await["topic"], "events.heartbeat");
++    let mut again = server.events("heartbeat=1").await;
++    next_event_on(&mut again, "events.heartbeat").await;
++    server.shutdown().await;
++}
+diff --git a/crates/nocturne-server/tests/it/rpc.rs b/crates/nocturne-server/tests/it/rpc.rs
+index 0f4b579..db21843 100644
+--- a/crates/nocturne-server/tests/it/rpc.rs
++++ b/crates/nocturne-server/tests/it/rpc.rs
+@@ -419,3 +419,187 @@ async fn unknown_api_paths_are_404_not_the_web_page() {
+     }
+     server.shutdown().await;
+ }
++
++/// A browser sends a request again, without a word to the page, when the kept
++/// connection under it breaks before the answer has begun.
++#[tokio::test]
++async fn a_change_the_browser_sends_twice_is_carried_out_once() {
++    let server = TestServer::start().await;
++    let authorization = format!("Bearer {}", server.token);
++    let host = server.host();
++    let name = [
++        ("Host", host.as_str()),
++        ("Authorization", authorization.as_str()),
++        ("X-Nocturne-Call", "4f2a"),
++    ];
++
++    // The first connection is gone while the server is still at work.
++    let slow = json!({"method": "test.sleep", "params": {"ms": 500, "then_publish": "slept"}});
++    let mut events = server.events("topics=slept").await;
++    let mut first = TcpStream::connect(server.addr).await.unwrap();
++    first
++        .write_all(raw_request("POST", "/api/rpc", &name, &slow.to_string()).as_bytes())
++        .await
++        .unwrap();
++    tokio::time::sleep(Duration::from_millis(150)).await;
++    drop(first);
++    let again = raw(
++        server.addr,
++        raw_request("POST", "/api/rpc", &name, &slow.to_string()),
++    )
++    .await;
++    assert_eq!(
++        again.json(),
++        json!({"ok": true, "result": {"slept_ms": 500}})
++    );
++    crate::support::next_event(&mut events).await;
++    assert!(
++        tokio::time::timeout(
++            Duration::from_secs(1),
++            crate::support::next_event(&mut events)
++        )
++        .await
++        .is_err(),
++        "it ran a second time"
++    );
++
++    // And after it has ended, with something that stays.
++    let create = |call: &str, name: &str| {
++        server
++            .http
++            .post(server.url("/api/rpc"))
++            .bearer_auth(&server.token)
++            .header("X-Nocturne-Call", call)
++            .body(
++                json!({"method": "devices.create", "params": {"name": name, "address": "10.0.0.1"}})
++                    .to_string(),
++            )
++            .send()
++    };
++    let first: Value = json_of(create("a", "sw1").await.unwrap()).await;
++    let second: Value = json_of(create("a", "sw1").await.unwrap()).await;
++    assert_eq!(first["ok"], true, "{first}");
++    assert_eq!(second, first);
++    let devices = server.call("devices.list", Value::Null).await;
++    assert_eq!(devices.as_array().unwrap().len(), 1);
++
++    // The same again on purpose is a call of its own; a name for two calls is a mistake.
++    let third = json_of(create("b", "sw1").await.unwrap()).await;
++    assert_ne!(third, first);
++    let mixed_up = create("a", "sw2").await.unwrap();
++    assert_eq!(mixed_up.status(), 400);
++    assert_eq!(create("no spaces", "sw3").await.unwrap().status(), 400);
++    server.shutdown().await;
++}
++
++/// By the name of the first call nothing is carried out again, and nobody reads
++/// what it answered while the vault was open.
++#[tokio::test]
++async fn once_the_vault_is_locked_no_answer_from_before_is_given_again() {
++    let server = TestServer::start().await;
++    let create = || async {
++        let response = server
++            .http
++            .post(server.url("/api/rpc"))
++            .bearer_auth(&server.token)
++            .header("X-Nocturne-Call", "before")
++            .body(
++                json!({"method": "devices.create", "params": {"name": "sw1", "address": "10.0.0.1"}})
++                    .to_string(),
++            )
++            .send()
++            .await
++            .unwrap();
++        (response.status().as_u16(), json_of(response).await)
++    };
++    let first = create().await;
++    assert_eq!(first.1["ok"], true, "{first:?}");
++    server
++        .call(
++            "vault.set_password",
++            json!({"new": "correct horse battery"}),
++        )
++        .await;
++    assert_eq!(create().await, first, "an open vault changes nothing");
++
++    server.call("vault.lock", Value::Null).await;
++    crate::support::within("the answer to go", async {
++        while create().await.0 == 200 {
++            tokio::time::sleep(Duration::from_millis(10)).await;
++        }
++    })
++    .await;
++    let (status, body) = create().await;
++    assert_eq!(
++        (status, &body["error"]["code"]),
++        (409, &json!("timeout")),
++        "{body}"
++    );
++    let devices = server.call("devices.list", Value::Null).await;
++    assert_eq!(devices.as_array().unwrap().len(), 1);
++    server.shutdown().await;
++}
++
++/// A name that no method has keeps no secret.
++#[tokio::test]
++async fn the_methods_whose_answers_are_not_kept_exist() {
++    let names: Vec<&str> = include_str!("../../src/calls.rs")
++        .split_once("// The secret answers begin here.")
++        .and_then(|(_, rest)| rest.split_once("// The secret answers end here."))
++        .expect("the list is between its two marks")
++        .0
++        .split('"')
++        .filter(|word| word.contains('.'))
++        .collect();
++    assert!(names.len() > 10, "{names:?}");
++    let methods = crate::support::test_app().methods();
++    let missing: Vec<&&str> = names
++        .iter()
++        .filter(|name| !methods.contains(name))
++        .collect();
++    assert!(missing.is_empty(), "no method has these names: {missing:?}");
++}
++
++async fn json_of(response: reqwest::Response) -> Value {
++    serde_json::from_slice(&response.bytes().await.unwrap()).unwrap()
++}
++
++/// The page gives a read up, and lets a browser repeat it, because it knows it
++/// by its full name (`ui/src/api/requestLimits.ts`). A name that is there and
++/// not here protects nobody; one that changes something must not be there.
++#[tokio::test]
++async fn what_the_page_takes_for_a_read_exists_and_leaves_no_trace() {
++    let source = include_str!("../../../../ui/src/api/requestLimits.ts");
++    let names: Vec<&str> = source
++        .split_once("// The reads begin here.")
++        .and_then(|(_, rest)| rest.split_once("// The reads end here."))
++        .expect("the list of reads is between its two marks")
++        .0
++        .split_whitespace()
++        .filter(|word| word.contains('.') && !word.contains('`'))
++        .collect();
++    assert!(names.len() > 100, "{names:?}");
++
++    let server = TestServer::start().await;
++    let methods = server.app.methods();
++    let has_billing = methods.iter().any(|method| method.starts_with("isp."));
++    let missing: Vec<&&str> = names
++        .iter()
++        .filter(|name| !methods.contains(name) && (has_billing || !name.starts_with("isp.")))
++        .collect();
++    assert!(missing.is_empty(), "no method has these names: {missing:?}");
++
++    let before = server.call("audit.list", json!({"limit": 500})).await;
++    let jobs = server.call("jobs.list", json!({})).await;
++    for name in names.iter().filter(|name| methods.contains(name)) {
++        // Most refuse an empty question; whatever does not must change nothing.
++        let _ = server.app.rpc(name, json!({})).await;
++    }
++    assert_eq!(
++        server.call("audit.list", json!({"limit": 500})).await,
++        before,
++        "one of them was written down as a change"
++    );
++    assert_eq!(server.call("jobs.list", json!({})).await, jobs);
++    server.shutdown().await;
++}
+diff --git a/crates/nocturne-server/tests/it/support.rs b/crates/nocturne-server/tests/it/support.rs
+index 25e1e1a..e93b111 100644
+--- a/crates/nocturne-server/tests/it/support.rs
++++ b/crates/nocturne-server/tests/it/support.rs
+@@ -100,7 +100,20 @@ impl TestServer {
+         configure: impl FnOnce(&mut ServerOptions),
+         timing: Timing,
+     ) -> TestServer {
+-        let app = test_app();
++        TestServer::serve(test_app(), configure, timing).await
++    }
++
++    /// A server over the core alone, in which no feature does anything of its own.
++    pub async fn start_core(timing: Timing) -> TestServer {
++        let builder = AppBuilder::new(AppConfig::in_memory()).unwrap();
++        TestServer::serve(builder.build(), |_| {}, timing).await
++    }
++
++    async fn serve(
++        app: App,
++        configure: impl FnOnce(&mut ServerOptions),
++        timing: Timing,
++    ) -> TestServer {
+         let mut options = ServerOptions {
+             bind: "127.0.0.1:0".parse().unwrap(),
+             ..ServerOptions::default()
+diff --git a/ui/src/api/requestLimits.ts b/ui/src/api/requestLimits.ts
+new file mode 100644
+index 0000000..93b4693
+--- /dev/null
++++ b/ui/src/api/requestLimits.ts
+@@ -0,0 +1,373 @@
++/**
++ * How long a call over HTTP may wait for its answer. `fetch` has no limit, and
++ * a connection that died without a word leaves a button turning for minutes
++ * and holds one of the six connections a browser has for the server.
++ *
++ * What a page may do about that depends on the call:
++ *
++ * - **A read** can be given up and made again, and is given up as soon as the
++ *   connection is known to be dead (`streamWatch.ts`). One that only reads what
++ *   the engine has stored also has a time limit of its own.
++ * - **Anything else may change something, and some of it takes minutes.** As
++ *   long as the connection stands it is waited for. Once it was lost, the
++ *   answer may still come when the network is back; if it does not, the person
++ *   is told that nobody knows whether it was done. It is never sent again.
++ *
++ * Giving up ends the waiting, not the work: a call that has reached the server
++ * runs to its end there.
++ */
++
++import { RpcError, unknownOutcomeError, unreachableError } from './errors';
++
++/** For a read of what the engine has stored, until its answer begins. */
++export const READ_MS = 60_000;
++/** For a read asked while the connection is known to be dead. */
++export const READ_WHILE_LOST_MS = 15_000;
++/**
++ * For a change whose connection was lost, from the loss and again from the
++ * return: a network stack that tried in vain waits up to about this long
++ * before it tries again, and then the answer arrives after all.
++ */
++export const CHANGE_AFTER_LOSS_MS = 120_000;
++/**
++ * For keys typed into a terminal, after the return, on top of the time the
++ * connection was gone: a network stack doubles its pauses, so what it still
++ * holds goes out within about as long again. Nothing typed afterwards is sent
++ * before that, lest the old keys arrive behind the new; but a terminal that
++ * takes no keys for two minutes after a break of twenty seconds is no help.
++ */
++export const KEYS_AFTER_RETURN_MS = 10_000;
++/** For a change asked while the connection is known to be dead. */
++export const CHANGE_WHILE_LOST_MS = 30_000;
++
++/**
++ * The methods that only read, each by its full name. Everything else is
++ * treated as a change, so a method nobody thought of is waited for, sent with
++ * a name of its own, and never called unfinished when it was done. A rule
++ * ("whatever ends in `list`") would one day be wrong about a method written
++ * long after it. The server's tests check that each of these exists and leaves
++ * no trace (`what_the_page_takes_for_a_read_exists_and_leaves_no_trace`).
++ */
++const READS = new Set(
++  `
++  // The reads begin here.
++  ai.chats.get
++  ai.chats.list
++  ai.presets
++  ai.providers.list
++  ai.providers.presets
++  ai.status
++  ai.tools
++  ai.usage
++  alerts.get
++  alerts.list
++  alerts.rules.list
++  alerts.summary
++  ansible.status
++  app.info
++  app.methods
++  audit.actions
++  audit.list
++  audit.search
++  changes.get
++  changes.list
++  changes.preview
++  checks.get
++  checks.history
++  checks.kinds
++  checks.list
++  collect.get
++  collect.status
++  compliance.policies.get
++  compliance.policies.list
++  compliance.policies.validate
++  compliance.results
++  compliance.runs
++  config.compare
++  config.devices
++  config.diff
++  config.drift
++  config.get
++  config.intended.get
++  config.latest
++  config.missing
++  config.search
++  config.unsaved
++  config.versions
++  credentials.list
++  design.examples
++  design.validate
++  detections.list
++  detections.recent
++  devices.facets
++  devices.get
++  devices.list
++  discovery.ignored
++  discovery.preview
++  discovery.scan_get
++  discovery.scans
++  evidence.get
++  evidence.list
++  flows.exporters
++  flows.top
++  handover.get
++  handover.list
++  hostkeys.list
++  hostkeys.refused
++  incidents.get
++  incidents.list
++  incidents.suggest_links
++  insights.checks
++  insights.coverage
++  insights.get
++  insights.list
++  ipam.address.get
++  ipam.conflicts
++  ipam.next_address
++  ipam.next_prefix
++  ipam.prefix.get
++  ipam.prefixes
++  ipam.reconcile
++  ipam.search
++  ipam.summary
++  ipam.vlans
++  isp.arrears
++  isp.capacity
++  isp.credits
++  isp.currencies
++  isp.customer.get
++  isp.customers
++  isp.invoice.get
++  isp.invoices
++  isp.links
++  isp.margin
++  isp.payments
++  isp.revenue
++  isp.subscriptions
++  isp.summary
++  isp.tariffs
++  isp.usage
++  jobs.get
++  jobs.list
++  labs.catalog
++  labs.examples
++  labs.fault.list
++  labs.flow.list
++  labs.get
++  labs.links
++  labs.list
++  labs.node.metrics
++  labs.node.tables
++  labs.packets
++  logs.around
++  logs.bursts
++  logs.forward.list
++  logs.histogram
++  logs.query
++  logs.rules.list
++  logs.sources
++  logs.status
++  logs.top
++  maintenance.list
++  metrics.query
++  metrics.query_many
++  metrics.series
++  metrics.top
++  monitor.interfaces
++  monitor.qos
++  monitor.status
++  notes.get
++  notes.list
++  notify.channels.list
++  overview.get
++  playbooks.get
++  playbooks.list
++  playbooks.run_get
++  playbooks.runs
++  playbooks.validate
++  probe.history
++  probe.history.get
++  probe.syslog.messages
++  probe.syslog.status
++  profiles.get
++  profiles.list
++  profiles.validate
++  reports.get
++  reports.kinds
++  reports.list
++  runner.compare
++  runner.get
++  runner.runs
++  runner.search
++  schedules.list
++  schedules.preview
++  search.query
++  settings.all
++  settings.get
++  sftp.list
++  sftp.stat
++  tasks.get
++  tasks.list
++  templates.get
++  templates.list
++  templates.validate
++  terminal.attach
++  terminal.classify
++  terminal.list
++  terminal.logs.list
++  terminal.logs.read
++  terminal.serial_ports
++  terminal.snippets.list
++  tftp.status
++  tools.diff
++  tools.list
++  tools.reference
++  tools.reference.tables
++  topology.changes
++  topology.get
++  topology.manual.list
++  topology.neighbors
++  topology.path
++  topology.rates
++  topology.views
++  triggers.get
++  triggers.list
++  vault.state
++  // The reads end here.
++`
++    .split('\n')
++    .map((line) => line.trim())
++    .filter((line) => line !== '' && !line.startsWith('//')),
++);
++
++/** Keys on their way to a device: the engine passes them on and answers at once. */
++const KEYS = /^terminal\.input(?:_many)?$/;
++
++/** The last words of reads that the engine answers from its own store, without asking a device or anybody else. */
++const QUICK = new Set(['attach', 'facets', 'get', 'info', 'list', 'methods', 'query', 'query_many', 'state', 'status', 'summary']);
++
++/** Modules whose reads go out to a device. */
++const REMOTE = new Set(['sftp']);
++
++export type RequestKind = 'quick read' | 'read' | 'change';
++
++export function requestKind(method: string): RequestKind {
++  if (!READS.has(method)) return 'change';
++  const words = method.split('.');
++  return QUICK.has(words.at(-1) ?? '') && !REMOTE.has(words[0] ?? '') ? 'quick read' : 'read';
++}
++
++function slowError(): RpcError {
++  return new RpcError('timeout', 'Nocturne did not answer within a minute. It may be busy; try again.');
++}
++
++/**
++ * A read asked while the connection was dead, when there is one again: it
++ * waits over a connection that may never answer, and holds one of the six a
++ * browser has. So it is asked anew, which only a read may be.
++ */
++export const ASK_AGAIN = unreachableError();
++
++export interface Flight {
++  /** Aborted when the call is given up. */
++  readonly signal: AbortSignal;
++  /** Why the call was given up, or null while it was not. */
++  readonly givenUp: RpcError | null;
++  /** The answer has begun to arrive. */
++  answering(): void;
++  /** The call is over, one way or the other. */
++  end(): void;
++}
++
++export interface RequestLimits {
++  begin(method: string): Flight;
++  /** The connection is dead, and has been for `silentMs` already. */
++  lost(silentMs?: number): void;
++  /** There is a connection again. */
++  back(): void;
++}
++
++/** How soon a quick read that waits behind a long answer is looked at again. */
++const LOOK_AGAIN_MS = 15_000;
++
++/** `isLineBusy` says whether a long answer is arriving, behind which others have to wait. */
++export function createRequestLimits(isLineBusy: () => boolean = () => false): RequestLimits {
++  interface Waiting {
++    read: boolean;
++    keys: boolean;
++    isAnswering: boolean;
++    giveUp(error: RpcError): void;
++    limit(ms: number, error: () => RpcError): void;
++  }
++  const waiting = new Set<Waiting>();
++  let isLost = false;
++  /** When the connection died, on the monotonic clock. */
++  let lostAt = 0;
++
++  return {
++    begin(method) {
++      const kind = requestKind(method);
++      const controller = new AbortController();
++      let givenUp: RpcError | null = null;
++      let timer: ReturnType<typeof setTimeout> | undefined;
++      const entry: Waiting = {
++        read: kind !== 'change',
++        keys: KEYS.test(method),
++        isAnswering: false,
++        giveUp(error) {
++          givenUp ??= error;
++          controller.abort();
++        },
++        limit(ms, error) {
++          clearTimeout(timer);
++          timer = setTimeout(() => entry.giveUp(error()), ms);
++        },
++      };
++      waiting.add(entry);
++      if (isLost) {
++        if (entry.read) entry.limit(READ_WHILE_LOST_MS, unreachableError);
++        else entry.limit(CHANGE_WHILE_LOST_MS, unknownOutcomeError);
++      } else if (kind === 'quick read') {
++        const look = () => {
++          if (isLineBusy()) timer = setTimeout(look, LOOK_AGAIN_MS);
++          else entry.giveUp(slowError());
++        };
++        timer = setTimeout(look, READ_MS);
++      }
++      return {
++        signal: controller.signal,
++        get givenUp() {
++          return givenUp;
++        },
++        answering() {
++          clearTimeout(timer);
++          entry.isAnswering = true;
++        },
++        end() {
++          clearTimeout(timer);
++          waiting.delete(entry);
++        },
++      };
++    },
++
++    lost(silentMs = 0) {
++      if (isLost) return;
++      isLost = true;
++      lostAt = performance.now() - silentMs;
++      for (const entry of [...waiting]) {
++        if (entry.read) entry.giveUp(unreachableError());
++        else entry.limit(CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
++      }
++    },
++
++    back() {
++      if (!isLost) return;
++      isLost = false;
++      const keysLimit = Math.min(performance.now() - lostAt + KEYS_AFTER_RETURN_MS, CHANGE_AFTER_LOSS_MS);
++      for (const entry of [...waiting]) {
++        if (!entry.read) entry.limit(entry.keys ? keysLimit : CHANGE_AFTER_LOSS_MS, unknownOutcomeError);
++        else if (!entry.isAnswering) entry.giveUp(ASK_AGAIN);
++      }
++    },
++  };
++}

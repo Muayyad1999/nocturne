@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo clippy -p nocturne-assistant --all-targets -- -D warnings", "cargo test -p nocturne-assistant", "git apply trial.patch && cat trial.rs >> crates/nocturne-server/tests/it/rpc.rs && cargo test -p nocturne-server --test it twice"], "tests": [], "keep": []}
