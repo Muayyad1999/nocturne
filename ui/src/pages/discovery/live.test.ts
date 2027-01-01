@@ -13,6 +13,7 @@ import {
   coverageLine,
   mergeFinds,
   nextLimit,
+  noEchoLine,
   progressLine,
   progressOf,
   scanLine,
@@ -133,6 +134,22 @@ describe('the counters of a scan', () => {
     // Of a sweep, `planned` is what it set out to probe and `found` what answered.
     expect(SWEEP_SCAN.planned).toBeGreaterThan(SWEEP_SCAN.found);
     expect(beyondReachLine(SWEEP_SCAN)).toBeNull();
+  });
+
+  it('say when hosts may be missing because no ping could be sent', () => {
+    const no_echo = 'the system’s `ping` program was not found';
+    const line = `Echo requests could not be sent, so a host that answers only to ping is missing here: ${no_echo}.`;
+    expect(noEchoLine({ ...SWEEP_SCAN, no_echo })).toBe(line);
+    expect(noEchoLine({ ...RUNNING_SCAN, no_echo })).toBe(line);
+    // A crawl lists what the tables had, answered or not.
+    expect(noEchoLine({ ...CRAWL_SCAN, no_echo })).toBe(
+      `Echo requests could not be sent, so a host that answers only to ping is listed here without an answer: ${no_echo}.`,
+    );
+    // That scan says so as its error.
+    expect(noEchoLine({ ...SWEEP_SCAN, state: 'failed', no_echo })).toBeNull();
+    expect(noEchoLine({ ...SWEEP_SCAN, no_echo: null })).toBeNull();
+    // A scan recorded before this was says nothing about it.
+    expect(noEchoLine(SWEEP_SCAN)).toBeNull();
   });
 
   it('read as one line in the list of scans', () => {

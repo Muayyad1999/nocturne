@@ -1,0 +1,13 @@
+source: HTTP API 3.35, 6.1.3
+mark: doc
+status: 200
+type: text/plain
+
+list.info[0].Detail[0].IsError=false
+list.info[0].Detail[0].Pointer=27023434
+list.info[0].Detail[0].TotalBytes=63864569856
+list.info[0].Detail[0].Type=ReadWrite
+list.info[0].Detail[0].Path=/mnt/sd
+list.info[0].Detail[0].UsedBytes=31932284928
+list.info[0].Name=/dev/mmc0
+list.info[0].State=Success

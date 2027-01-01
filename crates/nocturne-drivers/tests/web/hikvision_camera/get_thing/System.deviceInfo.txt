@@ -1,0 +1,19 @@
+source: Intelligent Security API (General Application), XML_DeviceInfo
+mark: doc
+status: 200
+type: application/xml
+
+<?xml version="1.0" encoding="UTF-8"?>
+<DeviceInfo version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
+ <deviceName>Gate 3</deviceName>
+ <deviceID>88c7e9a0-0000-11e6-8000-c056e3000042</deviceID>
+ <deviceDescription>IPCamera</deviceDescription>
+ <deviceLocation>hangzhou</deviceLocation>
+ <model>DS-2CD2143G0-I</model>
+ <serialNumber>DS-2CD2143G0-I20190501AAWRD00000042</serialNumber>
+ <macAddress>c0:56:e3:00:00:42</macAddress>
+ <firmwareVersion>V5.5.80</firmwareVersion>
+ <firmwareReleasedDate>build 181211</firmwareReleasedDate>
+ <hardwareVersion>0x0</hardwareVersion>
+ <deviceType>IPCamera</deviceType>
+</DeviceInfo>

@@ -1,0 +1,32 @@
+source: HTTP API 3.35, 5.2.1
+mark: doc
+status: 200
+type: text/plain
+
+table.VideoInExposure[0][0].AntiFlicker=1
+table.VideoInExposure[0][0].Gain=50
+table.VideoInExposure[0][0].GainMax=50
+table.VideoInExposure[0][0].GainMin=0
+table.VideoInExposure[0][0].Iris=50
+table.VideoInExposure[0][0].IrisAuto=false
+table.VideoInExposure[0][0].Mode=0
+table.VideoInExposure[0][0].Value1=40
+table.VideoInExposure[0][0].Value2=40
+table.VideoInExposure[0][1].AntiFlicker=1
+table.VideoInExposure[0][1].Gain=50
+table.VideoInExposure[0][1].GainMax=50
+table.VideoInExposure[0][1].GainMin=0
+table.VideoInExposure[0][1].Iris=50
+table.VideoInExposure[0][1].IrisAuto=false
+table.VideoInExposure[0][1].Mode=0
+table.VideoInExposure[0][1].Value1=40
+table.VideoInExposure[0][1].Value2=40
+table.VideoInExposure[0][2].AntiFlicker=1
+table.VideoInExposure[0][2].Gain=50
+table.VideoInExposure[0][2].GainMax=50
+table.VideoInExposure[0][2].GainMin=0
+table.VideoInExposure[0][2].Iris=50
+table.VideoInExposure[0][2].IrisAuto=false
+table.VideoInExposure[0][2].Mode=0
+table.VideoInExposure[0][2].Value1=40
+table.VideoInExposure[0][2].Value2=40

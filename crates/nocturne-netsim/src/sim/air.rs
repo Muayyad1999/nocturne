@@ -812,6 +812,16 @@ mod tests {
             let wanted = f64::from(share) / f64::from(WHOLE);
             assert!((on - wanted).abs() < 0.01, "{on} for {wanted}");
         }
+        // A lab file's share is kept to the ten-thousandth, not to the percent.
+        let given = |busy: f64| {
+            let source = RfSource {
+                busy: RfBusy::Constant(busy),
+                ..source(5745, 20, -60.0)
+            };
+            compiled(&source).busy
+        };
+        assert_eq!(given(0.9975), Busy::Constant(9975));
+        assert_eq!(given(0.0029), Busy::Constant(29));
     }
 
     #[test]

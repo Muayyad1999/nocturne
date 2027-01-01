@@ -364,6 +364,7 @@ fn method_name(method: Method) -> &'static str {
     match method {
         Method::IcmpDatagram => "unprivileged ICMP sockets",
         Method::IcmpRaw => "raw ICMP sockets",
+        Method::IcmpHelper => "the echo call of Windows",
         Method::SystemCommand => "the system ping program",
     }
 }
@@ -385,6 +386,21 @@ mod tests {
             ttl: Some(64),
             error: rtt.is_none().then(|| "timed out".to_string()),
         }
+    }
+
+    #[test]
+    fn the_log_names_every_way_of_sending_differently() {
+        let ways = [
+            Method::IcmpDatagram,
+            Method::IcmpRaw,
+            Method::IcmpHelper,
+            Method::SystemCommand,
+        ]
+        .map(method_name);
+        let different: std::collections::HashSet<_> = ways.iter().collect();
+        assert_eq!(different.len(), ways.len(), "{ways:?}");
+        // Somebody who sees the program named looks why this one may not send.
+        assert!(!method_name(Method::IcmpHelper).contains("program"));
     }
 
     #[test]

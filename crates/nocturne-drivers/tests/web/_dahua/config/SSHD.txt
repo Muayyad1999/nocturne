@@ -1,0 +1,7 @@
+source: HTTP API 3.35, 4.8.15
+mark: doc
+status: 200
+type: text/plain
+
+table.SSHD.Enable=false
+table.SSHD.Port=22
