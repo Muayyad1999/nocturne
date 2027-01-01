@@ -1,0 +1,138 @@
+.place {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-12);
+}
+
+.sentence {
+  max-width: 90ch;
+  margin: 0;
+  font-size: var(--fs-16);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8) var(--sp-32);
+  margin: 0;
+}
+
+.fact {
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--sp-6);
+}
+
+.how summary {
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.how ul {
+  margin: var(--sp-6) 0 0;
+  padding-inline-start: var(--sp-20);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+/* The arrows point the way one reads. */
+[dir='rtl'] .step svg {
+  transform: scaleX(-1);
+}
+
+.about {
+  display: grid;
+  align-items: start;
+  gap: var(--sp-12);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+}
+
+.written {
+  margin-inline-start: var(--sp-6);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.readings li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--sp-4) var(--sp-12);
+}
+
+.note {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.pair {
+  display: grid;
+  gap: var(--sp-12);
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
+.group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--sp-12);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.group legend {
+  margin-bottom: var(--sp-8);
+  padding: 0;
+  color: var(--text-2);
+  font-weight: var(--fw-semibold);
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+
+.failed {
+  margin: 0;
+  color: var(--crit);
+}

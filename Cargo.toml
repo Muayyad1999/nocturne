@@ -46,6 +46,7 @@ nocturne-design = { path = "crates/nocturne-design" }
 nocturne-identify = { path = "crates/nocturne-identify" }
 nocturne-rf = { path = "crates/nocturne-rf" }
 nocturne-radio = { path = "crates/nocturne-radio" }
+nocturne-cameras = { path = "crates/nocturne-cameras" }
 nocturne-cabling = { path = "crates/nocturne-cabling" }
 nocturne-places = { path = "crates/nocturne-places" }
 nocturne-onvif = { path = "crates/nocturne-onvif" }

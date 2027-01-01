@@ -103,6 +103,7 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
                                                                    // None = never read (or the read failed); Some with no rows = read, and the device has none.
                                                                    // unverified (JSON: present only when true) = read by a profile that lists the kind under `unverified:`
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
+                                                                   // `radio` and `radio_peers` are never in that list: they are labelled per row, by `platform.profile.radio_unverified(stack, role)`
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
