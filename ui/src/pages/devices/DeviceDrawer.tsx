@@ -143,14 +143,17 @@ export function DeviceDrawer({ open, onClose, device, devices, onCreated }: Devi
   const editing = target !== null;
 
   // The form is filled when the drawer opens, and cleared when it closes, so
-  // a second "Add device" never shows the previous device's details.
+  // a second "Add device" never shows the previous device's details. Only
+  // then: the same device read again is no reason to take away what somebody
+  // typed or what the test came back with, and a test changes the device.
   useEffect(() => {
     if (!open) return;
     setForm(device ? fromDevice(device) : BLANK);
     setSaved(null);
     setTest(null);
     setNewCredential(null);
-  }, [open, device]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, device?.id]);
 
   const credentials = useRpc<Credential[]>('credentials.list', undefined, {
     enabled: open,
