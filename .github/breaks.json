@@ -1,0 +1,212 @@
+[
+ {
+  "name": "a question is swallowed while the engine's last answer is old",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "heart.hold_back();",
+  "new": "heart.postpone();",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "a new stream is taken although the engine is stuck",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "    if !state.pulse.beats() {",
+  "new": "    if !state.pulse.beats() && state.shutdown.is_cancelled() {",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "a ping counts as a sign of life for the page",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "            && text_bytes > 0\n",
+  "new": "            && text_bytes < usize::MAX\n",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "the first heartbeat comes only after an interval",
+  "file": "crates/nocturne-server/src/events.rs",
+  "old": "        due: Instant::now(),",
+  "new": "        due: Instant::now() + timing.heartbeat_interval,",
+  "test": "cargo test -p nocturne-server --lib -- events"
+ },
+ {
+  "name": "nobody asks the store",
+  "file": "crates/nocturne-server/src/server.rs",
+  "old": "            .watch(app, timing.heartbeat_interval, stop_asking)",
+  "new": "            .watch(app, timing.heartbeat_interval * 100_000, stop_asking)",
+  "test": "cargo test -p nocturne-server --test it -- events"
+ },
+ {
+  "name": "offline since when it was noticed, not since the last frame",
+  "file": "ui/src/api/client.ts",
+  "old": "onState: (next, since = Date.now()) => {",
+  "new": "onState: (next) => {\n            const since = Date.now();",
+  "test": "pnpm --dir ui exec vitest run src/api/client.test.ts"
+ },
+ {
+  "name": "a closed stream and then silence leaves the calls waiting",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          if (hasBeenOpen) limits.lost();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a page that is looked at again waits for the back-off",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "        else if (!socket) connectNow();",
+  "new": "        else if (!socket) return;",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a call that reaches nobody does not make the page doubt its stream",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          doubtStream();\n          throw unreachableError();",
+  "new": "          throw unreachableError();",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a server that sends no heartbeat is taken for watched after an update",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          onWatched?.(false);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "every notice of dropped events starts the reading anew",
+  "file": "ui/src/api/queryClient.ts",
+  "old": "    if (refetching) return;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/queryClient.test.ts"
+ },
+ {
+  "name": "what was read before a late first connection is kept",
+  "file": "ui/src/api/queryClient.ts",
+  "old": "hasBeenOnline || previous.state === 'offline'",
+  "new": "hasBeenOnline",
+  "test": "pnpm --dir ui exec vitest run src/api/queryClient.test.ts"
+ },
+ {
+  "name": "a terminal is held up for two minutes after a short break",
+  "file": "ui/src/api/requestLimits.ts",
+  "old": "entry.keys ? keysLimit : CHANGE_AFTER_LOSS_MS",
+  "new": "CHANGE_AFTER_LOSS_MS",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "keys are given up before the old ones can have arrived",
+  "file": "ui/src/api/requestLimits.ts",
+  "old": "performance.now() - lostAt + KEYS_AFTER_RETURN_MS",
+  "new": "KEYS_AFTER_RETURN_MS",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a lost connection calls the terminal's session closed",
+  "file": "ui/src/pages/terminal/sessions.ts",
+  "old": "error.code === 'timeout'",
+  "new": "error.code === 'nothing'",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/sessions.test.tsx"
+ },
+ {
+  "name": "nobody asks what became of a transfer",
+  "file": "ui/src/pages/terminal/SftpPanel.tsx",
+  "old": "if (state === 'running') void",
+  "new": "if (state === 'cancelled') void",
+  "test": "pnpm --dir ui exec vitest run src/pages/terminal/SftpPanel.test.tsx"
+ },
+ {
+  "name": "a page that opens follows the log twice",
+  "file": "ui/src/pages/logs/useStream.ts",
+  "old": "previous.state !== 'offline') return;",
+  "new": "previous.state === 'online') return;",
+  "test": "pnpm --dir ui exec vitest run src/pages/logs/useStream.test.tsx"
+ },
+ {
+  "name": "a timer held up for a second is taken for silence",
+  "file": "ui/src/api/streamWatch.ts",
+  "old": "const LATE_MS = 500;",
+  "new": "const LATE_MS = 1_500;",
+  "test": "pnpm --dir ui exec vitest run src/api/streamWatch.test.ts"
+ },
+ {
+  "name": "a page's first connection counts as a break",
+  "file": "ui/src/api/hooks.ts",
+  "old": "previous.state === 'offline') onMissed();",
+  "new": "previous.state !== 'online') onMissed();",
+  "test": "pnpm --dir ui exec vitest run src/api/hooks.test.tsx"
+ },
+ {
+  "name": "browser: the connections the break killed are used again",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "          if (hasBeenOpen) proveConnections();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'over a connection that lives'"
+ },
+ {
+  "name": "a call the browser repeats is carried out twice",
+  "file": "crates/nocturne-server/src/rpc.rs",
+  "old": "        Ok(Some(id)) => dispatch_once(&state, id, &asked, method.clone(), params).await,",
+  "new": "        Ok(Some(_)) if asked.is_empty() => dispatch_once(&state, \"\", &asked, method.clone(), params).await,\n        Ok(Some(_)) => dispatch(&state, method.clone(), params).await,",
+  "test": "cargo test -p nocturne-server --test it -- rpc"
+ },
+ {
+  "name": "a name for two calls hands out somebody else's answer",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "            if call.asked != asked {",
+  "new": "            if call.asked != asked && id.is_empty() {",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "an answer that made room lets the call run again",
+  "file": "crates/nocturne-server/src/calls.rs",
+  "old": "                call.outcome = watch::channel(Outcome::Forgotten).1;\n                known.bytes -= size;",
+  "new": "                known.calls.remove(id);\n                known.bytes -= size;",
+  "test": "cargo test -p nocturne-server --lib -- calls"
+ },
+ {
+  "name": "a changing method is listed as a read",
+  "file": "ui/src/api/requestLimits.ts",
+  "old": "  // The reads end here.",
+  "new": "  vault.lock\n  tools.keys.generate\n  jobs.clear\n  // The reads end here.",
+  "test": "cargo test -p nocturne-server --test it -- what_the_page"
+ },
+ {
+  "name": "a change goes out without a name",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "requestKind(method) === 'change' ? {",
+  "new": "requestKind(method) === 'quick read' ? {",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "a busy slow line is taken for a dead one",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "            lastByteOfLongAnswer,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "any answer keeps a dead stream alive",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "sentAt < before && lastByteAt - firstByteAt >= LONG_ANSWER_MS",
+  "new": "sentAt < before",
+  "test": "pnpm --dir ui exec vitest run src/api/transports/http.test.ts"
+ },
+ {
+  "name": "the page does not speak up while it waits",
+  "file": "ui/src/api/streamWatch.ts",
+  "old": "      if (allowanceMs > 0) sendQuestion();\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/api/streamWatch.test.ts"
+ },
+ {
+  "name": "browser: a change without a name is made twice",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "requestKind(method) === 'change' ? {",
+  "new": "requestKind(method) === 'quick read' ? {",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'made once'"
+ },
+ {
+  "name": "browser: a busy slow line goes offline",
+  "file": "ui/src/api/transports/http.ts",
+  "old": "            lastByteOfLongAnswer,\n",
+  "new": "",
+  "test": "pnpm --dir ui exec playwright test tests/heartbeat.spec.ts --project=e2e --trace off -g 'slow and busy'"
+ }
+]
