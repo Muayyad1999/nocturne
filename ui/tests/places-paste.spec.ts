@@ -144,6 +144,48 @@ test('a column with passwords is held back: not on the page, not in the record',
   expect(console.messages).toEqual([]);
 });
 
+test('a list with codes waits for the master password, which the page itself asks for', async ({ page }) => {
+  await rpc('vault.set_password', { new: 'a long enough one' });
+  await openApp(page, '/places/paste', { backend });
+  await rpc('vault.lock', {});
+  const question = page.getByRole('dialog').filter({ has: page.getByRole('textbox', { name: 'Master password' }) });
+  await expect(question).toBeVisible();
+  await question.getByRole('button', { name: /without/i }).click();
+  await expect(question).toBeHidden();
+  await page.getByRole('textbox', { name: 'The list' }).fill('Name\tType\tBuilding\tPIN\nCAM-91\tcamera\tBuilding B\t4711-9Kq7\n');
+  await page.getByRole('button', { name: 'Read it' }).click();
+  // Held back until somebody says where it goes: to the vault, which is locked.
+  await page.getByRole('button', { name: /^Show all/ }).click();
+  const column = page.getByRole('combobox', { name: 'PIN is' });
+  await column.selectOption(await column.locator('option', { hasText: 'To the vault' }).first().getAttribute('value'));
+  await expect(page.getByText(/the vault is locked/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Write 1' })).toBeDisabled();
+  await page.getByRole('alert').getByRole('button', { name: 'Unlock…' }).click();
+  await question.getByRole('textbox', { name: 'Master password' }).fill('a long enough one');
+  await page.keyboard.press('Enter');
+  await expect(question).toBeHidden();
+  await page.getByRole('button', { name: 'Write 1' }).click();
+  await expect(toast(page, '1 row is written')).toBeVisible();
+  expect(await page.content()).not.toContain('4711-9Kq7');
+  expect(console.messages).toEqual([]);
+});
+
+test('a list in which a forgotten name stands is let go, says so, and another can be pasted', async ({ page }) => {
+  await rpc('places.apply', { title: 'A computer', ops: [{ op: 'gear.save', kind: 'computer', name: 'PC Ann Miller', place: campus.places.b }] });
+  await openApp(page, '/places/paste', { backend });
+  await page.getByRole('textbox', { name: 'The list' }).fill('Name\tType\tBuilding\nPC Ann Miller\tcomputer\tBuilding C\nPC-7\tcomputer\tBuilding C\n');
+  await page.getByRole('button', { name: 'Read it' }).click();
+  await expect(page.getByRole('button', { name: /^Write/ })).toBeVisible();
+  const gone = await rpc<{ lists?: number }>('places.forget', { ref: 'PC Ann Miller', what: 'name' });
+  expect(gone.lists).toBe(1);
+  await page.reload();
+  await expect(page.getByText('Paste it again without that text.')).toBeVisible();
+  expect(await page.content()).not.toContain('Miller');
+  await page.getByRole('button', { name: 'Paste it again' }).click();
+  await expect(page.getByRole('textbox', { name: 'The list' })).toHaveValue('');
+  expect(console.messages.filter((one) => !/409|Conflict/.test(one))).toEqual([]);
+});
+
 test('a question leads to its row in a list of more than a thousand, in whatever part that is', async ({ page }) => {
   const rows = ['Name\tType\tBuilding\tUplink'];
   for (let n = 1; n <= 1300; n++) {
