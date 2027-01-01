@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cargo test -p nocturne-drivers --no-fail-fast", "cargo test -p nocturne-app --lib connect::"], "tests": [], "keep": []}
