@@ -538,6 +538,28 @@ fn what_its_maker_calls_every_box_is_no_name() {
     );
 }
 
+/// "It said no" to nobody and "it refused this login" are two errands: one
+/// wants a login, the other a different one.
+#[test]
+fn a_login_that_was_refused_is_told_from_a_question_that_was() {
+    let no = Observation::nothing("onvif.model", State::Refused, NOW, "192.0.2.31");
+    for (seen, says, next) in [
+        (no.clone(), "it said no", "Choose a login: "),
+        (
+            no.signed_in("cred_1"),
+            "it refused this login",
+            "Choose another login: ",
+        ),
+    ] {
+        let identity = identify(&[seen]);
+        let why = &identity.model.why;
+        assert!(why.iter().any(|one| one.says.contains(says)), "{why:?}");
+        let step = identity.next.unwrap();
+        assert_eq!(step.what, Do::SignIn);
+        assert!(step.text.starts_with(next), "{step:?}");
+    }
+}
+
 /// A name is given, and it holds until the person gives another: neither the
 /// device's own of today nor the weeks since take it back. Whoever calls his
 /// camera "Camera" means it, and the works that wrote the same word did not.
