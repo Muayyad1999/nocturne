@@ -380,19 +380,20 @@ interface Vlan10
 
     #[test]
     fn a_rule_with_flags_of_its_own_reads_every_line_whatever_ends_it() {
-        // The second says itself that it reads lines. A `$` straight after
-        // the value still has to be told that a line can end in `\r\n`.
+        // A word no built-in rule knows, or they would find it by themselves.
+        // The second rule says itself that it reads lines. A `$` straight
+        // after the value still has to be told that a line can end in `\r\n`.
         for rule in [
-            r"(?i)^\s*WLAN-KEY (?P<secret>\S+)$",
-            r"(?im)^\s*WLAN-KEY (?P<secret>\S+)$",
-            r"^\s*wlan-key (?P<secret>\S+)$",
+            r"(?i)^\s*DOOR-WORD (?P<secret>\S+)$",
+            r"(?im)^\s*DOOR-WORD (?P<secret>\S+)$",
+            r"^\s*door-word (?P<secret>\S+)$",
         ] {
             for end in ["\n", "\r\n"] {
-                let config = ["hostname AP1", " wlan-key lowercasewlankey", "end", ""].join(end);
+                let config = ["hostname AP1", " door-word openbymorning", "end", ""].join(end);
                 let hidden = Redactor::with_rules(&[rule]).unwrap().redact(&config);
                 assert_eq!(
                     hidden,
-                    ["hostname AP1", " wlan-key <secret:1>", "end", ""].join(end),
+                    ["hostname AP1", " door-word <secret:1>", "end", ""].join(end),
                     "`{rule}`, lines ending in {end:?}"
                 );
             }
