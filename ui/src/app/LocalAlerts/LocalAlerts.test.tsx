@@ -100,7 +100,7 @@ const announce = (alert: Alert) => emit('alerts.changed', { alert, notification:
 
 const strip = () => document.querySelector('section[aria-label="Alerts that need attention"]');
 const button = (name: string) => [...(strip()?.querySelectorAll('button') ?? [])].find((found) => found.textContent === name);
-const soundItem = () => [...document.querySelectorAll('footer button')].find((item) => /sound|muted|quiet/i.test(item.textContent ?? ''));
+const soundItem = () => [...document.querySelectorAll('footer button')].find((item) => /sound|muted|quiet|no alerts/i.test(item.textContent ?? ''));
 
 /** A mouse click, with every event a browser sends for one. */
 async function click(target: Element): Promise<void> {
@@ -449,7 +449,10 @@ describe('local alerts in the shell', () => {
     const goes = (state: ConnectionState) => act(() => useConnection.setState({ state }));
     const item = () => [...document.querySelectorAll('footer button')].map((found) => found.textContent);
     const polite = () => document.querySelector('[aria-live="polite"]')?.textContent;
-    await click(document.body);
+    expect(item()).toEqual(['No alerts: not connected']);
+    // It asks for no click now, so a click is for the settings, as on any other day.
+    await click(soundItem()!);
+    expect(address).toBe('/settings/screen');
     expect(item()).toEqual(['No alerts: not connected']);
     // It never stood: a page that is only opening has nothing to say of losing it.
     await pass(60_000);

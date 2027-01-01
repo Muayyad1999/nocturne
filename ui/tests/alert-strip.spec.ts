@@ -137,3 +137,19 @@ for (const width of [360, 390, 640, 1366]) {
     expect(console.messages).toEqual([]);
   });
 }
+
+test('on a phone the page is no wider than the glass, so the strip stays on it, and its buttons answer the first touch', async ({ browser }) => {
+  // `isMobile`: a phone's browser lays the page out as wide as what sticks out of it.
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true });
+  const page = await context.newPage();
+  const console = watchConsole(page);
+  await openApp(page, '/monitoring/alerts', { backend, navCollapsed: true });
+  const strip = page.getByRole('region', { name: 'Alerts that need attention' });
+  await expect(strip).toBeVisible();
+  await settle(page);
+  expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([390, 800]);
+  await strip.getByRole('button', { name: 'Acknowledge…' }).tap();
+  await expect(page.getByRole('dialog', { name: 'Acknowledge this alert?' })).toContainText('Device down — CORE-SW1');
+  expect(console.messages).toEqual([]);
+  await context.close();
+});

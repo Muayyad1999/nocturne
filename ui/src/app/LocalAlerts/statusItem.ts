@@ -89,17 +89,17 @@ export function soundItem({ state, connected, reason, prefs, quiet }: SoundItemI
 }
 
 /**
- * What the item said when the press now on it began. The gate hears a press
+ * Whether the item asked for a click when the press now on it began. The gate hears a press
  * before the item does, at its very start, and turns sound on inside it: by
  * the time the click arrives the item says "Sound on", and would take the
  * press that turned sound on for one that asks for the settings. Read on the
  * window, which hears a press before anything on the page.
  */
-function useStateAtPress(state: SoundState): () => SoundState {
-  const now = useRef(state);
-  const atPress = useRef<SoundState | null>(null);
+function useAskedAtPress(asks: boolean): () => boolean {
+  const now = useRef(asks);
+  const atPress = useRef<boolean | null>(null);
   useEffect(() => {
-    now.current = state;
+    now.current = asks;
   });
   useEffect(() => {
     const press = () => {
@@ -122,8 +122,8 @@ function useStateAtPress(state: SoundState): () => SoundState {
 
 export function useSoundStatusItem(): void {
   const state = useSoundState();
-  const stateAtPress = useStateAtPress(state);
   const connected = useConnection((connection) => connection.state === 'online');
+  const askedAtPress = useAskedAtPress(connected && state === 'waiting_for_click');
   const gate = useGate();
   const [prefs] = useThisScreen();
   const desktop = useIsDesktop();
@@ -145,7 +145,7 @@ export function useSoundStatusItem(): void {
           ...item,
           onSelect: () => {
             // While sound waits for a click, this was it: the gate has heard it.
-            if (stateAtPress() !== 'waiting_for_click') void navigate(SCREEN_SETTINGS_PATH);
+            if (!askedAtPress()) void navigate(SCREEN_SETTINGS_PATH);
           },
         }
       : null,
