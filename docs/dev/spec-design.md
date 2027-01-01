@@ -79,7 +79,9 @@ partial JSON.
   more than a core's free ports).
 * **VLANs** (when not given): users, voice (if `voice`), guest (if
   `guest_wifi`), servers (if any), printers (if > 0), management. Stable
-  ids (10, 20, 30, 40, 50, mgmt) per site; names say what they are.
+  ids (10, 20, 30, 40, 50, mgmt) per site; names say what they are. VLAN 1,
+  asked for by its number, is in no configuration: a switch has it already and
+  refuses it another name, and a warning says so.
 * **Addressing**: carve the base block per site (equal power-of-two blocks
   sized for the largest site with growth, or `per_site_len`), then VLSM
   inside the site largest-first with `growth_pct` head-room; gateways are
