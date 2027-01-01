@@ -1,0 +1,7 @@
+[
+ {"name":"the strip stays one line on a phone","file":"ui/src/app/LocalAlerts/Strip.module.css","old":"  .strip > .line .what {\n    flex: 1 0 100%;\n  }","new":"  .strip > .line .what {\n    flex: 1 1 0;\n  }","test":"cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"},
+ {"name":"the buttons of a list row stay beside its words on a phone","file":"ui/src/app/LocalAlerts/Strip.module.css","old":"    flex-direction: column;\n    align-items: stretch;\n    gap: var(--sp-6);","new":"    gap: var(--sp-6);","test":"cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"},
+ {"name":"a long name runs out of the dialog","file":"ui/src/app/LocalAlerts/Strip.module.css","old":"  overflow-wrap: anywhere;\n}\n\n.ackTitle,","new":"}\n\n.ackTitle,","test":"cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"},
+ {"name":"the header's search keeps its width on a phone","file":"ui/src/app/Header/Header.module.css","old":"  flex: 0 1 auto;","new":"  flex: none;","test":"cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"},
+ {"name":"the button that turns sound on stands first on a phone","file":"ui/src/app/LocalAlerts/Strip.module.css","old":"    order: 1;","new":"    order: 0;","test":"cd ui && pnpm exec playwright test tests/alert-strip.spec.ts --project=e2e --trace off"}
+]
