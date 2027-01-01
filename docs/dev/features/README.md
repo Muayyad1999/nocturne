@@ -11,6 +11,12 @@ Each feature has a spec in this directory. Sections a spec marks **contract**
 (RPC names, parameter and result shapes, events) are fixed — the UI and the
 assistant are written against them. Everything else is the author's call.
 
+Two engines have their documents here too, because features of cameras and a
+person who writes a device type both need them: `onvif.md`
+(`crates/nocturne-onvif`, the open standard of cameras) and `video.md`
+(`crates/nocturne-video`, streams of cameras and recorders, clips, and the lab's
+camera). They are no features: they have no `init` and no RPC.
+
 ## Shape of a feature crate
 
 ```
@@ -177,9 +183,3 @@ your RPC surface (field names as the backend's, `snake_case`; optional = `?`;
 timestamps `number`), with a one-line doc comment per method listing its
 name, params type and result type. The UI authors work from that file. Do
 not touch anything else under `ui/`.
-
-## Engines with a page here
-
-| Engine | Page |
-|---|---|
-| `nocturne-video` | [video.md](video.md): streams of cameras and recorders, clips, their files, and the lab's camera. No RPC and no settings; the features of cameras are built on it |

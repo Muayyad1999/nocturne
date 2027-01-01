@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope" xmlns:_xmlns="xmlns" _xmlns:SOAP-ENV="http://www.w3.org/2003/05/soap-envelope" _xmlns:SOAP-ENC="http://www.w3.org/2003/05/soap-encoding" _xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" _xmlns:xsd="http://www.w3.org/2001/XMLSchema" _xmlns:c14n="http://www.w3.org/2001/10/xml-exc-c14n#" _xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" _xmlns:ds="http://www.w3.org/2000/09/xmldsig#" _xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" _xmlns:wsa5="http://www.w3.org/2005/08/addressing" _xmlns:tt="http://www.onvif.org/ver10/schema" _xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" _xmlns:tns1="http://www.onvif.org/ver10/topics" _xmlns:tnsaxis="http://www.axis.com/2009/event/topics" _xmlns:tev="http://www.onvif.org/ver10/events/wsdl" _xmlns:trt="http://www.onvif.org/ver10/media/wsdl" _xmlns:ter="http://www.onvif.org/ver10/error" _xmlns:axt="http://www.onvif.org/ver20/analytics">
+  <Header xmlns="http://www.w3.org/2003/05/soap-envelope"></Header>
+  <Body xmlns="http://www.w3.org/2003/05/soap-envelope">
+    <GetProfilesResponse xmlns="http://www.onvif.org/ver10/media/wsdl">
+      <Profiles xmlns="http://www.onvif.org/ver10/media/wsdl" fixed="true" token="profile_1_h264">
+        <Name xmlns="http://www.onvif.org/ver10/schema">profile_1 h264</Name>
+        <VideoSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="0">
+          <Name xmlns="http://www.onvif.org/ver10/schema">user0</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">0</SourceToken>
+          <Bounds xmlns="http://www.onvif.org/ver10/schema" height="2560" width="5120" y="0" x="0"></Bounds>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Rotate xmlns="http://www.onvif.org/ver10/schema">
+              <Mode xmlns="http://www.onvif.org/ver10/schema">ON</Mode>
+              <Degree xmlns="http://www.onvif.org/ver10/schema">0</Degree>
+            </Rotate>
+          </Extension>
+        </VideoSourceConfiguration>
+        <VideoEncoderConfiguration xmlns="http://www.onvif.org/ver10/schema" token="default_1_h264">
+          <Name xmlns="http://www.onvif.org/ver10/schema">default_1 h264</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Encoding xmlns="http://www.onvif.org/ver10/schema">H264</Encoding>
+          <Resolution xmlns="http://www.onvif.org/ver10/schema">
+            <Width xmlns="http://www.onvif.org/ver10/schema">1920</Width>
+            <Height xmlns="http://www.onvif.org/ver10/schema">960</Height>
+          </Resolution>
+          <Quality xmlns="http://www.onvif.org/ver10/schema">70</Quality>
+          <RateControl xmlns="http://www.onvif.org/ver10/schema">
+            <FrameRateLimit xmlns="http://www.onvif.org/ver10/schema">30</FrameRateLimit>
+            <EncodingInterval xmlns="http://www.onvif.org/ver10/schema">1</EncodingInterval>
+            <BitrateLimit xmlns="http://www.onvif.org/ver10/schema">2147483647</BitrateLimit>
+          </RateControl>
+          <H264 xmlns="http://www.onvif.org/ver10/schema">
+            <GovLength xmlns="http://www.onvif.org/ver10/schema">100</GovLength>
+            <H264Profile xmlns="http://www.onvif.org/ver10/schema">Main</H264Profile>
+          </H264>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">0</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">5</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </VideoEncoderConfiguration>
+        <MetadataConfiguration xmlns="http://www.onvif.org/ver10/schema" token="0">
+          <Name xmlns="http://www.onvif.org/ver10/schema">user0</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Analytics xmlns="http://www.onvif.org/ver10/schema">false</Analytics>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">0</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">5</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </MetadataConfiguration>
+      </Profiles>
+      <Profiles xmlns="http://www.onvif.org/ver10/media/wsdl" fixed="true" token="profile_1_jpeg">
+        <Name xmlns="http://www.onvif.org/ver10/schema">profile_1 jpeg</Name>
+        <VideoSourceConfiguration xmlns="http://www.onvif.org/ver10/schema" token="0">
+          <Name xmlns="http://www.onvif.org/ver10/schema">user0</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">3</UseCount>
+          <SourceToken xmlns="http://www.onvif.org/ver10/schema">0</SourceToken>
+          <Bounds xmlns="http://www.onvif.org/ver10/schema" height="2560" width="5120" y="0" x="0"></Bounds>
+          <Extension xmlns="http://www.onvif.org/ver10/schema">
+            <Rotate xmlns="http://www.onvif.org/ver10/schema">
+              <Mode xmlns="http://www.onvif.org/ver10/schema">ON</Mode>
+              <Degree xmlns="http://www.onvif.org/ver10/schema">0</Degree>
+            </Rotate>
+          </Extension>
+        </VideoSourceConfiguration>
+        <VideoEncoderConfiguration xmlns="http://www.onvif.org/ver10/schema" token="default_1_jpeg">
+          <Name xmlns="http://www.onvif.org/ver10/schema">default_1 jpeg</Name>
+          <UseCount xmlns="http://www.onvif.org/ver10/schema">1</UseCount>
+          <Encoding xmlns="http://www.onvif.org/ver10/schema">JPEG</Encoding>
+          <Resolution xmlns="http://www.onvif.org/ver10/schema">
+            <Width xmlns="http://www.onvif.org/ver10/schema">5120</Width>
+            <Height xmlns="http://www.onvif.org/ver10/schema">2560</Height>
+          </Resolution>
+          <Quality xmlns="http://www.onvif.org/ver10/schema">70</Quality>
+          <RateControl xmlns="http://www.onvif.org/ver10/schema">
+            <FrameRateLimit xmlns="http://www.onvif.org/ver10/schema">30</FrameRateLimit>
+            <EncodingInterval xmlns="http://www.onvif.org/ver10/schema">1</EncodingInterval>
+            <BitrateLimit xmlns="http://www.onvif.org/ver10/schema">2147483647</BitrateLimit>
+          </RateControl>
+          <Multicast xmlns="http://www.onvif.org/ver10/schema">
+            <Address xmlns="http://www.onvif.org/ver10/schema">
+              <Type xmlns="http://www.onvif.org/ver10/schema">IPv4</Type>
+              <IPv4Address xmlns="http://www.onvif.org/ver10/schema">0.0.0.0</IPv4Address>
+            </Address>
+            <Port xmlns="http://www.onvif.org/ver10/schema">0</Port>
+            <TTL xmlns="http://www.onvif.org/ver10/schema">5</TTL>
+            <AutoStart xmlns="http://www.onvif.org/ver10/schema">false</AutoStart>
+          </Multicast>
+          <SessionTimeout xmlns="http://www.onvif.org/ver10/schema">PT60S</SessionTimeout>
+        </VideoEncoderConfiguration>
+      </Profiles>
+    </GetProfilesResponse>
+  </Body>
+</Envelope>

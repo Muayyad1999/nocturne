@@ -48,6 +48,8 @@ This document is the map. Each box below has its own specification under
 │  video     camera streams (RTSP, RTP), clips as MP4, recorders' files, and a     │
 │            camera for the lab; decodes no picture (nothing uses it yet)          │
 │  design    requirements → complete network design, proven in the simulator       │
+│  onvif     the open standard of cameras: writes its questions, reads its answers,│
+│            over any pipe handed in; opens no socket and keeps no login           │
 │  ai        model providers (Anthropic, OpenAI-compatible, Ollama), agent loop,   │
 │            secret redaction                                                      │
 └─────────────────────────────────────────────────────────────────────────────────┘
