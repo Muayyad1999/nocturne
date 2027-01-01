@@ -81,6 +81,8 @@ Cli::{read(cmd) -> CommandOutput   // refuses anything the platform policy does 
      session() -> &mut nocturne_drivers::session::CliSession   // exec / configure / save / fetch_config — unchecked: for the change engine only
      hostname(), take_transcript(), close().await, device, platform, info}
 connect::exec(app, device_id, &[commands]) -> AppResult<Vec<CommandOutput>>    // read-only batch;  connect::verifier(app) for ad-hoc SSH
+// Every command is typed whole or not at all: one the console would take for keys, or cut short, is `invalid` and nothing was sent
+// (profile `cli.typing`; `Platform::keys_for(command, config)` asks the same question before there is a session).
 // one automated session per device at a time (configurable): a second `cli()` waits, then fails with `unavailable`.
 
 // jobs.rs — anything longer than a click

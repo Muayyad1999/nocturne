@@ -213,9 +213,9 @@ test('carrying on without it leaves a band on every page until the vault changes
   // A form that an address opens comes up after the question, and under it:
   // it is there once the password is entered, with the focus in it.
   await rpc('vault.lock');
-  const device = await rpc<{ id: string }>('devices.create', { name: 'SW-7', address: '192.0.2.7', transport: 'none' });
+  const device = await rpc<{ id: string }>('devices.create', { name: 'ANNEX-SW', address: '192.0.2.7', transport: 'none' });
   await openApp(page, `/devices/${device.id}?edit=monitoring`, { backend });
-  const form = page.getByRole('dialog', { name: 'Edit SW-7', includeHidden: true });
+  const form = page.getByRole('dialog', { name: 'Edit ANNEX-SW', includeHidden: true });
   await expect(form).toBeVisible();
   await expect(form).toHaveAttribute('inert', '');
   const password = gateOf(page).getByRole('textbox', { name: 'Master password' });

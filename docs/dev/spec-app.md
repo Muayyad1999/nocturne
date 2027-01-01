@@ -134,8 +134,8 @@ never come.
 
 | `error.code` | What happened |
 |---|---|
-| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a question in version 2c it says that an old agent may know version 1 only, which it meets with the same silence. Of a version 3 login with privacy it says that the privacy method or passphrase may be another: net-snmp's agent cannot read such a question and drops it. Of a device behind a jump host it adds that SNMP does not go through one |
-| `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that |
+| `timeout` | Silence. An agent never says that a community is wrong, so this is never called a wrong community: SNMP may be off there, it may expect another one, or something on the way drops the question. Of a question in version 2c it says that an old agent may know version 1 only, which it meets with the same silence. Of a device behind a jump host it adds that SNMP does not go through one |
+| `unauthorized`, `details.field` is `monitor.snmp_credential_id` | It answered and refuses the login. Only version 3 does that. A wrong privacy passphrase is among it, although net-snmp's agent says nothing to one: the client asks without privacy to find out |
 | `unauthorized`, `details.reason` is `vault_locked` | The vault is locked, and what to ask with is in it. Nothing was asked, and nobody may call it a refusal by the device |
 | `unavailable` | The question could not be sent, or the answer was something else than an answer to it |
 | `invalid` | It cannot be asked as it is set up; `details.field` is `monitor.snmp_credential_id` or `address` |

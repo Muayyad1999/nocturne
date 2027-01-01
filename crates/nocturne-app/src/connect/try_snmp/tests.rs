@@ -279,8 +279,7 @@ async fn silence_is_told_as_silence_and_does_not_spoil_the_login() {
     assert!(said.contains("version 1 only"), "an old switch: {said}");
     assert_eq!(answer["error"], answer["snmp"]["error"]);
 
-    // Version 3 refuses a user it does not know, so without privacy silence
-    // cannot be about the login.
+    // Version 3 does refuse a login, so there silence cannot be about one.
     let v3 = credential(
         app,
         json!({"name": "v3", "snmp_version": "v3", "snmp_user": "nocturne"}),
@@ -486,7 +485,7 @@ async fn an_agent_without_a_name_has_answered_all_the_same() {
 }
 
 #[tokio::test]
-async fn an_agent_that_never_stops_describing_itself_is_cut_short() {
+async fn what_an_agent_says_of_itself_has_an_end_and_its_name_is_one_line() {
     let bench = bench().await;
     let app = &bench.app;
     let endless = "x".repeat(20_000);
@@ -498,6 +497,13 @@ async fn an_agent_that_never_stops_describing_itself_is_cut_short() {
     for said in ["sys_name", "sys_descr"] {
         assert_eq!(answer["snmp"][said].as_str().unwrap().len(), 255, "{said}");
     }
+
+    // Its name is offered as the name of the device, and that is one line.
+    let descr = "Smart Switch\r\nFirmware 1.0";
+    switch.agent.set_view(with_ports(" PoE\r\nSW  05\n", descr));
+    let answer = test(app, &id).await;
+    assert_eq!(answer["snmp"]["sys_name"], "PoE SW 05", "{answer}");
+    assert_eq!(answer["snmp"]["sys_descr"], descr);
 }
 
 #[tokio::test]
@@ -702,22 +708,18 @@ async fn net_snmps_agent_is_understood_in_every_version() {
             "it serves this machine's ports"
         );
     }
-    // It cannot read a question made with another privacy passphrase, and says
-    // so to nobody: a person has to be told that this can be behind silence.
-    let silent = answers.pop().unwrap();
-    assert_eq!(silent["error"]["code"], "timeout", "{silent}");
-    assert!(
-        message(&silent["error"]).contains("another privacy method or passphrase"),
-        "{silent}"
-    );
-    for (answer, why) in answers[3..].iter().zip(["unknown user", "wrong digest"]) {
+    // To a question made with another privacy passphrase this agent says
+    // nothing at all. The client finds out why, and it is told as a refusal.
+    let refusals = ["unknown user", "wrong digest", "privacy passphrase"];
+    assert_eq!(answers[3..].len(), refusals.len());
+    for (answer, why) in answers[3..].iter().zip(refusals) {
         assert_eq!(answer["error"]["code"], "unauthorized", "{answer}");
         assert_eq!(
             answer["error"]["details"]["field"],
             "monitor.snmp_credential_id"
         );
         assert!(message(&answer["error"]).contains(why), "{answer}");
-        for secret in ["auth-passphras", "priv-passphrase"] {
+        for secret in ["auth-passphras", "priv-passphras"] {
             assert!(!answer.to_string().contains(secret), "{answer}");
         }
     }

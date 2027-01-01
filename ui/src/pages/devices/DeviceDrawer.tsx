@@ -26,6 +26,7 @@ import type {
   Transport,
 } from '@/api/types/core';
 import { destination } from '@/app/destinations';
+import { isBehindTheVault } from '@/app/wayBackIn';
 import { Button } from '@/design/Button';
 import { Combobox, type ComboboxOption } from '@/design/Combobox';
 import { Drawer } from '@/design/Drawer';
@@ -62,7 +63,7 @@ import {
 import { MonitoringFields } from './MonitoringFields';
 import { PingAnswer, usePing } from './Ping';
 import { bringIntoSight } from './sight';
-import { useSnmpDraft } from './SnmpLogin';
+import { LoginRefused, useSnmpDraft } from './SnmpLogin';
 import { TestResult, TestResultPending } from './TestResult';
 import { usePlaceField } from '@/pages/places/at/usePlaceField';
 import styles from './DeviceDrawer.module.css';
@@ -225,6 +226,8 @@ function OpenDrawer({
   const broken = logins !== null && unreadable(stored, logins);
   const check = checkOf(form, simulated);
   const kept = keptLogin(form, stored, logins ?? []);
+  /** A login could not be kept for the lock, which is nothing its name can help. */
+  const behindTheVault = createCredential.error !== null && isBehindTheVault(createCredential.error);
 
   const edit = (patch: Partial<DeviceForm>) => {
     setForm((current) => ({ ...current, ...patch }));
@@ -273,6 +276,8 @@ function OpenDrawer({
   const typeLogin = (login: LoginDraft | null) => {
     setNewLogin(login);
     setAskedToKeep(false);
+    // What was wrong with the one before is not wrong with this one.
+    createCredential.reset();
   };
 
   const keepLogin = async (): Promise<Credential | null> => {
@@ -565,7 +570,7 @@ function OpenDrawer({
                   label="Name"
                   required
                   error={
-                    createCredential.error ? (
+                    createCredential.error && !behindTheVault ? (
                       <Quoted text={createCredential.error.message} />
                     ) : askedToKeep && !newLogin.name?.trim() ? (
                       'Give the login a name.'
@@ -600,6 +605,9 @@ function OpenDrawer({
                     />
                   </Field>
                 </div>
+                {createCredential.error && behindTheVault && (
+                  <LoginRefused refusal={createCredential.error} />
+                )}
                 <div className={styles.inlineActions}>
                   <Button size="sm" onClick={() => typeLogin(null)}>
                     Cancel

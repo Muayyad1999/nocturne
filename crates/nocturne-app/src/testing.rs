@@ -35,6 +35,7 @@ cli:
   enable: {}
   init: ['terminal length 0']
   errors: ['^% ']
+  typing: {banners: [motd, login]}
 config:
   syntax: ios
   enter: ['configure terminal']
@@ -642,6 +643,10 @@ impl FakeDevice {
                 _ => continue,
             };
             for byte in bytes.iter().copied() {
+                // Ctrl+V makes the next key a letter, and is none itself.
+                if byte == 0x16 {
+                    continue;
+                }
                 if byte != b'\n' && byte != b'\r' {
                     line.push(byte as char);
                     if !awaiting_secret {

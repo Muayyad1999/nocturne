@@ -106,14 +106,21 @@ test.describe('adding a device', () => {
     await drawer.getByRole('textbox', { name: 'Address', exact: true }).fill('192.0.2.11');
     await drawer.getByRole('textbox', { name: 'Port', exact: true }).fill('65022');
 
+    // Without a login nothing is sent, and the address is not what is wrong.
+    await drawer.getByRole('button', { name: 'Save and test connection' }).click();
+    await expect(drawer.getByRole('status')).toContainText('The device was not tried');
+    await expect(drawer.getByRole('status')).not.toContainText(/check the address/i);
+
+    await drawer.getByRole('combobox', { name: 'Credential', exact: true }).click();
+    await page.getByRole('option', { name: /Lab login/ }).click();
     await drawer.getByRole('button', { name: 'Save and test connection' }).click();
 
     // The result is a sentence, not a stack trace: the stage it reached, and
     // what to do about it.
     const result = drawer.getByRole('status');
-    await expect(result).toContainText('Could not connect', { timeout: 60_000 });
+    await expect(result).toContainText(/check the address and port/i, { timeout: 60_000 });
+    await expect(result).toContainText('Could not connect');
     await expect(result).toContainText('Reach the device');
-    await expect(result).toContainText(/check the address and port/i);
 
     // Escape, rather than one of the two buttons both named "Close".
     await page.keyboard.press('Escape');

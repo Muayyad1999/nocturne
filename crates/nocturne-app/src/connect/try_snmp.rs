@@ -7,9 +7,8 @@
 //! asked beside the login ([`super::test`]).
 //!
 //! An agent that does not accept a community does not refuse it, it stays
-//! silent, and so do many over a wrong privacy passphrase of version 3. So
-//! silence is reported as silence, with what may be behind it, and never as a
-//! wrong login.
+//! silent. So silence is reported as silence, with what may be behind it, and
+//! never as a wrong community.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::Instant;
@@ -285,7 +284,8 @@ async fn introduce(client: &mut Client) -> Result<Answer, SnmpError> {
             .filter(|text| !text.is_empty())
     };
     Ok(Answer {
-        name: text(&asked[0]),
+        // It may become the name of the device, which is one line.
+        name: text(&asked[0]).map(|name| name.split_whitespace().collect::<Vec<_>>().join(" ")),
         description: text(&asked[1]),
         object_id: value(&asked[2]).and_then(Value::as_oid).map(Oid::to_string),
     })
@@ -321,12 +321,10 @@ fn no_answer(device: &Device, target: &Target, err: SnmpError) -> AppError {
     let login = |err: AppError| err.with_details(json!({"field": "monitor.snmp_credential_id"}));
     match err {
         SnmpError::Timeout => {
-            // Version 3 refuses a user and a passphrase it does not know. With
-            // the wrong key for privacy it cannot read the question, and many
-            // agents, net-snmp's among them, drop what they cannot read.
             let login = match target.auth {
-                Auth::V3 { privacy: None, .. } => "",
-                Auth::V3 { .. } => "it may expect another privacy method or passphrase, ",
+                // Refused, and never met with silence: where an agent drops
+                // what it cannot decrypt, the client finds out by itself.
+                Auth::V3 { .. } => "",
                 Auth::V1 { .. } => "it may expect another community, ",
                 // An old agent drops a question of a version it does not know.
                 _ => "it may expect another community or know version 1 only, ",

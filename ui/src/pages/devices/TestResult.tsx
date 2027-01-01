@@ -45,6 +45,13 @@ interface Cause {
   way?: { label: string; go: () => void };
 }
 
+/**
+ * The codes of what stops a connection in Nocturne itself: no login, a camera,
+ * a lab that does not run, a device that is busy with something else. What the
+ * network or the device says comes with a code of its own (`refused`, `auth`…).
+ */
+const OURS: readonly string[] = ['unauthorized', 'invalid', 'not_found', 'unavailable', 'internal'];
+
 function causeOf(result: ConnectionTest): Cause | null {
   const { error } = result;
   if (!error) return null;
@@ -66,15 +73,16 @@ function causeOf(result: ConnectionTest): Cause | null {
   }
   // Over SSH the login is part of connecting, so that is where it breaks off.
   if (error.code === 'auth') return { stage: 'login', hint: STAGE_HINT.login };
-  // Refused here, before anything was sent: the address is not what is wrong.
-  if (result.failed_at === 'connect' && error.code === 'unauthorized') {
+  // Stopped here, before anything was sent: the address is not what is wrong.
+  if (result.failed_at === 'connect' && OURS.includes(error.code)) {
+    const { field } = (error.details ?? {}) as { field?: unknown };
     return {
       stage: null,
-      hint: 'The device was not tried. If it only has a web page, there is nothing to log in to: choose “Monitor only” as its connection.',
+      hint:
+        field === 'credential_id'
+          ? 'The device was not tried. If it only has a web page, there is nothing to log in to: choose “Monitor only” as its connection.'
+          : 'The device was not tried.',
     };
-  }
-  if (result.failed_at === 'connect' && error.code === 'invalid') {
-    return { stage: null, hint: 'The device was not tried.' };
   }
   return null;
 }
