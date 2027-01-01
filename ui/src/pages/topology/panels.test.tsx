@@ -189,17 +189,30 @@ describe('find a host', () => {
   it('does not say that a lab has a MAC address too that the real network has never seen', () => {
     // Anything that is written like a MAC address is one, so this is no error:
     // it is an answer with no address and no port in it.
-    const unseen: Located = { network: null, also_in: [campus], mac: '00:1b:21:aa:00:55', locations: [], how: [] };
+    const unseen: Located = {
+      network: null,
+      also_in: [campus],
+      mac: '00:1b:21:aa:00:55',
+      locations: [],
+      how: [],
+    };
     render(panel({ query: '001b.21aa.0055', located: unseen }));
     expect(words()).toContain('The lab Campus has this address.');
     // An ARP table that names it is enough, and so is a port.
     render(panel({ query: '001b.21aa.0055', located: { ...unseen, ip: '10.1.10.55' } }));
     expect(words()).toContain('The lab Campus has this address too.');
-    render(panel({ query: '001b.21aa.0055', located: { ...unseen, locations: [location('SW1')] } }));
+    const learnt = { ...unseen, locations: [location('SW1')] };
+    render(panel({ query: '001b.21aa.0055', located: learnt }));
     expect(words()).toContain('The lab Campus has this address too.');
     // A device is there by its name, whether any port has seen it or not.
     render(panel({ query: 'SW1', located: unseen }));
     expect(words()).toContain('The lab Campus has a device of this name too.');
+  });
+
+  it('does not say whose the last answer was while the next one is on its way', () => {
+    render(panel({ located: located(null, [campus], 'SW1'), pending: true }));
+    expect(words()).not.toContain('This is about');
+    expect(words()).not.toContain('Look there');
   });
 
   it('says nothing about networks where there is only a lab', () => {

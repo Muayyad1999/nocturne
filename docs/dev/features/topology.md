@@ -54,12 +54,11 @@ the real network — and what is built beside a lab changes nothing in the lab.
   Campus has this address too. [Look there]" — "too" only where the network
   that was asked has it. A network has an address when a device of it does, or
   when an ARP table of it names the MAC address that answers there; an entry
-  nobody answered is not knowing it. For `locate.host` only the tables count (ARP,
-  and for a MAC address the MAC tables too): a network is not offered that could
-  only answer "not found". `lab_id` asks in that lab and is
-  followed. Without it a device decides, given by id or by a name: only a
-  network that has every device named can be meant. Among those the real
-  network answers, and also when it does not know an address only a lab has:
+  nobody answered is not knowing it. For `locate.host` only the tables count
+  (ARP, and for a MAC address the MAC tables too): a network is not offered that
+  could only answer "not found". `lab_id` asks in that lab and is followed.
+  Without it a device decides, given by id or by a name: only a network that
+  has every device named can be meant. Among those the real network answers, and also when it does not know an address only a lab has:
   "no collected ARP table of this network has it" stays the answer to a
   question about the real network, with `network` and `also_in` in the error's
   `details`. When only labs exist they are asked directly, the one that knows

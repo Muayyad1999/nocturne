@@ -173,7 +173,9 @@ Configuration (from the latest stored running-config)
 * `no_recent_backup` — newest backup older than N days (default 7) or none.
 * `config_changed_outside_nocturne` — a `config.changed` event with no
   applied change covering that device and time (when the changes feature is
-  present).
+  present). Its list of applied changes is read to the end: what was applied in
+  a lab pushes none of a real device's out of it. Where it cannot be read to
+  the end, nothing is judged, as when the feature is absent.
 * `ntp_not_configured`, `no_syslog_host`, `telnet_enabled`,
   `http_server_enabled`, `snmp_default_community`, `weak_enable_password`
   (enable password / type 7 present), `no_vty_acl` — plain reads of the
