@@ -3,6 +3,8 @@
 use nocturne_app::inventory;
 use nocturne_app::util::now_ms;
 use nocturne_cabling::escape::HOSTILE;
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -209,6 +211,8 @@ async fn a_column_of_another_list_asks_where_all_of_them_are() {
     world.campus().await;
     let one = world.device("SW-1").await;
     let two = world.device("SW-2").await;
+    // Two times that differ: the rack is older than the switch in it.
+    tokio::time::sleep(Duration::from_millis(5)).await;
     world
         .write(json!([
             {"op": "gear.put", "ref": "SW-1", "place": "Rack 1"},
@@ -233,6 +237,9 @@ async fn a_column_of_another_list_asks_where_all_of_them_are() {
         (&place["from"], &place["basis"]["mark"], &place["sure"]),
         (&json!("written"), &json!("written"), &json!(true))
     );
+    // Who put the switch there says so, and not who made the rack before.
+    assert_eq!(place["basis"], world.get("SW-1").await["basis"]);
+    assert_ne!(place["basis"], world.get("Rack 1").await["basis"]);
     let port = format!("port:dev:{one}|f|7");
     let all = world
         .ask(

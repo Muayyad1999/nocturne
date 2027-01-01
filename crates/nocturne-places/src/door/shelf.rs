@@ -146,3 +146,29 @@ fn gone() -> AppError {
 fn no_row(n: u32) -> AppError {
     AppError::invalid(format!("there is no row {n} in what was read"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    /// An hour later the network may be another one, and the page says so.
+    #[test]
+    fn what_was_read_is_gone_after_its_hour() {
+        let shelf = Shelf::default();
+        let (id, until) = shelf.keep(Sheet::default());
+        assert!((now_ms()..=now_ms() + KEPT_MS).contains(&until));
+        assert!(shelf.get(&id).is_ok());
+        let wanted = FromReading {
+            id: id.clone(),
+            ..FromReading::default()
+        };
+        shelf.0.lock().get_mut(&id).expect("it is there").until = now_ms() - 1;
+        for err in [
+            shelf.get(&id).expect_err("its hour is over"),
+            shelf.items(&wanted).expect_err("and nothing is written"),
+        ] {
+            assert_eq!(err.code, "not_found", "{err}");
+        }
+    }
+}
