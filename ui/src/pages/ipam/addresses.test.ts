@@ -354,6 +354,7 @@ describe('what is marked on the grid', () => {
     const mark = planMarks({
       gateway: typed(['10.20.1.1']),
       range: typed([{ start: '10.20.1.100', end: '10.20.1.200' }]),
+      within: [],
     });
     expect(mark('10.20.1.1')).toBe('gateway');
     expect(mark('10.20.1.100')).toBe('dhcp');
@@ -371,20 +372,30 @@ describe('what is marked on the grid', () => {
         { start: '10.20.1.10', end: '10.20.1.19' },
         { start: '10.20.1.30', end: '10.20.1.39' },
       ]),
+      within: [],
     });
     expect(mark('10.20.1.15')).toBe('dhcp');
     expect(mark('10.20.1.25')).toBeNull();
     expect(mark('10.20.1.30')).toBe('dhcp');
   });
 
+  it('marks what is handed out in a network that has no block of its own', () => {
+    const range = [{ start: '10.20.1.10', end: '10.20.1.19' }];
+    const within = [{ cidr: '10.20.1.0/24', range, servers: [], fill: null }];
+    const mark = planMarks({ gateway: null, range: null, within });
+    expect(mark('10.20.1.15')).toBe('dhcp');
+    expect(mark('10.20.1.25')).toBeNull();
+  });
+
   it('marks nothing at all for a block of which neither is known', () => {
-    expect(planMarks({ gateway: null, range: null })('10.20.1.1')).toBeNull();
+    expect(planMarks({ gateway: null, range: null, within: [] })('10.20.1.1')).toBeNull();
   });
 
   it('works on IPv6, where a range is not a string comparison', () => {
     const mark = planMarks({
       gateway: typed(['2001:db8::1']),
       range: typed([{ start: '2001:db8::10', end: '2001:db8::100' }]),
+      within: [],
     });
     expect(mark('2001:db8::1')).toBe('gateway');
     // ::20 is above ::100 as text and below it as an address.

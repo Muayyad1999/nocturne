@@ -156,7 +156,7 @@ pub(crate) fn words(text: &str) -> Vec<&str> {
 
 /// An address, alone or with a length behind it. Everything else is a word.
 pub(crate) fn address(word: &str) -> Option<Addr> {
-    let word = word.trim_matches(|c| c == '"' || c == ',' || c == ';');
+    let word = word.trim_matches(['"', '\'', ',', ';']);
     let bare = word.split('/').next().unwrap_or(word);
     let looks_right = bare.contains(':') || bare.split('.').count() == 4;
     if !looks_right {

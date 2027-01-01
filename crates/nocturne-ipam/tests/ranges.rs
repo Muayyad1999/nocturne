@@ -609,6 +609,76 @@ async fn a_part_of_a_network_raises_nothing_of_its_own() {
     in_use(&network, minutes_ago(5), 4).await;
     assert_eq!(said(&told).len(), 1, "and its key is the network's");
     assert_eq!(facts(&network, &part).await["fill"]["seen"], 4);
+
+    // Nor does it need a server to know its router: a range that was typed is
+    // asked of whoever routes the network around it.
+    let routes = "interface Vlan20\n ip address 10.20.0.1 255.255.255.0\n";
+    kept(&network, "BR1", routes).await;
+    let typed = json!({
+        "id": part, "cidr": "10.20.0.64/26",
+        "dhcp": {"start": "10.20.0.101", "end": "10.20.0.110"}
+    });
+    network.ok("ipam.prefix.save", typed).await;
+    let fill = facts(&network, &part).await["fill"].clone();
+    assert_eq!(
+        (&fill["seen"], &fill["size"]),
+        (&json!(4), &json!(10)),
+        "{fill:#}"
+    );
+}
+
+/// A plan that says "10.20.0.0/16: HQ" and no more: the full network in it is
+/// told, its gateway is not the gateway of everything, and the room in the
+/// other one does not hide it.
+#[tokio::test]
+async fn a_full_network_in_a_wider_block_is_not_hidden_by_the_room_around_it() {
+    let (network, told) = with_alerts().await;
+    let id = documented(&network, json!({"cidr": "10.20.0.0/16", "name": "HQ"})).await;
+    let more = "ip dhcp pool GUEST\n network 10.20.9.0 255.255.255.0\n!\n\
+                interface Vlan90\n ip address 10.20.9.1 255.255.255.0\n!\nend\n";
+    kept(&network, "BR1", &BRANCH.replace("end\n", more)).await;
+    in_use(&network, minutes_ago(5), 4).await;
+
+    let found = facts(&network, &id).await;
+    for field in ["range", "gateway", "vlan", "dns", "served_by", "fill"] {
+        assert_eq!(found[field], Value::Null, "{field} is that of a part");
+    }
+    assert_eq!(
+        each(&found["within"], "cidr"),
+        ["10.20.0.0/24", "10.20.9.0/24"]
+    );
+    assert_eq!(
+        each(&json!([found["within"][0]["fill"]]), "says"),
+        ["4 of 4 seen in use: nobody new will get an address"]
+    );
+    assert_eq!(
+        said(&told),
+        ["raise high4 of 4 seen in use: nobody new will get an address"]
+    );
+    let row = network
+        .ok("ipam.prefix.get", json!({"id": id, "addresses": false}))
+        .await["prefix"]["fill"]
+        .clone();
+    assert_eq!(
+        (&row["over"], &row["says"]),
+        (
+            &json!(true),
+            &json!("10.20.0.0/24: 4 of 4 seen in use: nobody new will get an address")
+        )
+    );
+
+    // Somebody makes a block of it: the same alert goes on, and it has the facts.
+    let own = documented(&network, json!({"cidr": "10.20.0.0/24"})).await;
+    network.ok("ipam.sync", json!({})).await;
+    assert_eq!(said(&told), Vec::<String>::new());
+    assert_eq!(
+        each(&facts(&network, &id).await["within"], "cidr"),
+        ["10.20.9.0/24"]
+    );
+    assert_eq!(
+        facts(&network, &own).await["gateway"]["value"],
+        json!(["10.20.0.1"])
+    );
 }
 
 // ------------------------------------------------------------ a fixed address
@@ -771,8 +841,8 @@ async fn two_servers_that_hand_out_the_same_addresses_are_named() {
     let id = documented(&network, json!({"cidr": "10.20.0.0/24"})).await;
     let found = facts(&network, &id).await;
     assert_eq!(
-        found["fill"]["size"], 252,
-        "one range from two servers, without the two switches: {found:#}"
+        found["fill"]["size"], 253,
+        "one range from two servers; DS1 knows nothing of .3, which is DS2's own: {found:#}"
     );
 
     // A lab is numbered like the real network, and is not in its way.

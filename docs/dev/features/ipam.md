@@ -69,7 +69,8 @@ struct DhcpServed { device_id, device, pool?, cidr,  // a network a device hands
     interface?, vrf?, not_understood: [words], read_at }
 struct Facts { range?: Filled<[{start, end}]>, gateway?: Filled<[addr]>, vlan?: Filled<{vid, name?}>,
     dns?: Filled<[addr]>, served_by?: Filled<text>, // null: not known
-    servers: [DhcpServed], relays: [{device_id, device, interface, to, to_device?, read_at}], fill?: Fill }
+    servers: [DhcpServed], relays: [{device_id, device, interface, to, to_device?, read_at}], fill?: Fill,
+    within: [{cidr, range?: [{start, end}], servers: [DhcpServed], fill?}] } // smaller networks without a block of their own
 struct Filled<T> { value: T, from: plan|configuration,
     read_from: [ReadFrom],                         // who says this; of a typed value, who agrees
     differs: [{value: T, read_from: [ReadFrom]}] }
@@ -406,8 +407,11 @@ devices that say so with the time their configuration was read, and in
 `differs` whoever says something else. A fact nobody says is null: "not known",
 never "none". What is no difference: the order of name servers; a range that
 differs in nothing but a router's own addresses; two servers that hand out a
-part of it each. A served network belongs to the smallest block that holds all
-of it; a block inside it shows its part of the range.
+part of it each. A block inside a served network shows its part of the range.
+What is handed out in a *smaller* network says nothing about the block: its
+gateway is not the gateway of a /16. Such a network, when nobody has made a
+block of it, is in `within` with its own range and its own room, and the screen
+offers to make one.
 
 **How full it is** is an estimate until leases are read, and says so
 (`basis: arp`, `estimate`). It counts the addresses of the range that were seen
@@ -425,7 +429,10 @@ two it shows.
 **One alert**: at `dhcp_alert_pct` of the block, else at `dhcp_full_pct`
 (90 %), `medium`; once more, `high`, when nothing is left. It is cleared when
 the range falls five points below the limit, when the limit or the range is
-gone, and says which. One that somebody closed by hand is not raised again
+gone, and says which. A network in `within` has its alert under its own address
+with the limit of the block it is in, so the room around a full network does not
+hide it, and making a block of it changes nothing about a running alert. The
+block's row in the tree (`fill`) shows the fullest of them that is over. One that somebody closed by hand is not raised again
 until the range had room in between. A part of a network leaves it to the
 network's own block. Nothing is raised or cleared while nobody has looked or
 the clock is wrong. Its key is part of the contract, so that whoever learns of

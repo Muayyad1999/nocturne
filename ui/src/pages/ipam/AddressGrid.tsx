@@ -263,7 +263,7 @@ function Legend({
         {counts.dhcp > 0 && (
           <li className={styles.key}>
             <Badge tone="info" variant="outline">
-              {formatCount(counts.dhcp)} recorded as DHCP
+              {formatCount(counts.dhcp)} in the DHCP range
             </Badge>
           </li>
         )}
@@ -289,6 +289,16 @@ function Legend({
                 <span className={styles.keyLabel}>
                   DHCP range {rangesText(facts.range.value)}
                 </span>
+              </span>
+            </Tooltip>
+          </li>
+        )}
+        {facts.range === null && facts.within.some((network) => (network.range ?? []).length > 0) && (
+          <li className={styles.key}>
+            <Tooltip content="Ranges of smaller networks in this block. The marks show what may be handed out, not a lease.">
+              <span className={styles.keyInner}>
+                <span className={styles.swatch} data-plan="dhcp" aria-hidden="true" />
+                <span className={styles.keyLabel}>handed out by DHCP</span>
               </span>
             </Tooltip>
           </li>

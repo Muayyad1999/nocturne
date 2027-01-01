@@ -920,6 +920,7 @@ function Ipam() {
                       ...(field === undefined ? {} : { field }),
                     })
                   }
+                  onMakeBlock={(cidr) => addBlock(cidr, detail.data.prefix.site ?? '')}
                   onSplit={() => {
                     setSplitResult(null);
                     setSplitting(true);

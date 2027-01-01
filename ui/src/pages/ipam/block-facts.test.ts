@@ -21,6 +21,7 @@ const NOTHING: PrefixFacts = {
   servers: [],
   relays: [],
   fill: null,
+  within: [],
 };
 
 function read(device: string, place: string, read_at = 1): ReadFrom {
@@ -102,7 +103,7 @@ it('a range is the colour of what it costs: full is red, at its limit amber', ()
     'crit',
   ]);
   expect(tone(null, 90)).toBe('idle');
-  expect(limitText({ limit_pct: 90 })).toContain('90 %');
+  expect(limitText({ limit_pct: 90 })).toContain('90%');
   expect(limitText({ limit_pct: null })).toContain('No alert');
 });
 

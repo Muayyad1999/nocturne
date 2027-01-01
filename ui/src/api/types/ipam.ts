@@ -459,6 +459,20 @@ export interface PrefixFacts {
   servers: DhcpServed[];
   relays: Relay[];
   fill: Fill | null;
+  /**
+   * The smaller networks in here that somebody hands out addresses in and that
+   * have no block of their own. None of the facts above is theirs.
+   */
+  within: ServedWithin[];
+}
+
+/** A network with DHCP inside a block that is planned no finer. */
+export interface ServedWithin {
+  cidr: string;
+  /** null: not known from where to where. Empty: only to clients the server knows. */
+  range: DhcpRange[] | null;
+  servers: DhcpServed[];
+  fill: Fill | null;
 }
 
 /** One MAC that answers for so many addresses that it is no holder of them. */

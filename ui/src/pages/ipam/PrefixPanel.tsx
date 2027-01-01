@@ -36,7 +36,7 @@ import { formatCount, formatPercent, plural } from '@/lib/format';
 import { rangeText } from './addresses';
 import { AddressGrid } from './AddressGrid';
 import type { FactField } from './block-facts';
-import { DhcpFill, DhcpNotes, FactList } from './BlockFacts';
+import { DhcpFill, DhcpNotes, DhcpWithin, FactList } from './BlockFacts';
 import { devicePath } from './HolderCard';
 import { DhcpNotRead, NotRead } from './NotRead';
 import { OneForMany } from './OneForMany';
@@ -61,6 +61,8 @@ export interface PrefixPanelProps {
   onReread: (deviceIds: readonly string[]) => void;
   /** Opens the form, at the field that is asked for when there is one. */
   onEdit: (field?: FactField) => void;
+  /** Opens the form for a new block of this network, inside this one. */
+  onMakeBlock: (cidr: string) => void;
   onSplit: () => void;
   onFreeSpace: () => void;
   onReserve: () => void;
@@ -78,6 +80,7 @@ export function PrefixPanel({
   rereading,
   onReread,
   onEdit,
+  onMakeBlock,
   onSplit,
   onFreeSpace,
   onReserve,
@@ -230,10 +233,11 @@ export function PrefixPanel({
         before={whose}
         facts={detail.facts}
         after={written}
-        holdsBlocks={row.children > 0}
+        holdsBlocks={row.children > 0 || detail.facts.within.length > 0}
         onType={onEdit}
         className={styles.facts}
       />
+      <DhcpWithin networks={detail.facts.within} onMake={onMakeBlock} />
       <DhcpNotes facts={detail.facts} />
 
       <Panel title="Addresses" padding="md" actions={<AddRecord onAddRecord={onAddRecord} />}>

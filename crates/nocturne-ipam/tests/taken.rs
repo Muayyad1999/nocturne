@@ -360,7 +360,10 @@ async fn a_routers_own_address_is_not_offered_when_its_table_lost_it() {
     network
         .configured("BR1", later + 180_000, &[("Gi0/0", "10.20.0.3/24")])
         .await;
-    network.keep_configuration("BR1", &BRANCH.replace("10.20.0.1 ", "10.20.0.3 "));
+    network.keep_configuration(
+        "BR1",
+        &BRANCH.replace("ip address 10.20.0.1 ", "ip address 10.20.0.3 "),
+    );
     network.ok("ipam.sync", json!({})).await;
     assert_eq!(first().await, "10.20.0.1");
 }
@@ -420,7 +423,7 @@ async fn a_block_a_router_serves_by_dhcp_in_words_nobody_knows_says_so() {
     assert!(
         texts(&reserved["warnings"])
             .iter()
-            .any(|text| text.contains("DHCP was not read") && text.contains("BR1")),
+            .any(|text| text.contains("nobody knows which") && text.contains("BR1")),
         "{reserved:#}"
     );
 

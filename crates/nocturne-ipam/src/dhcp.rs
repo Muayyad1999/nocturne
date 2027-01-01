@@ -25,8 +25,8 @@ use nocturne_app::{App, AppResult};
 use crate::conflicts::listed;
 use crate::model::{
     Conflict, ConflictKind, DhcpRange, DhcpServed, Facts, Fill, FillBasis, FillMark, Filled,
-    FilledFrom, Involved, Lease, LeaseFrom, Observation, ObservationKind, Otherwise, ReadFrom,
-    Relay, Settings, TakenBy, VlanFact,
+    FilledFrom, Involved, Lease, LeaseFrom, Observation, ObservationKind, Otherwise, Prefix,
+    ReadFrom, Relay, Settings, TakenBy, VlanFact, Within,
 };
 use crate::net::{self, Addr, Net};
 use crate::prefixes::{self, Entry};
@@ -199,7 +199,7 @@ pub struct Book {
     servers: Vec<Server>,
     /// For each server, the block its network belongs to: the smallest that
     /// holds all of it.
-    homes: Vec<Option<String>>,
+    homes: Vec<Option<Entry>>,
     networks: Vec<(Net, Addr, crate::model::ConfiguredNetwork)>,
     /// The addresses interface tables show.
     interfaces: Vec<(Addr, Observation)>,
@@ -229,10 +229,7 @@ impl Book {
         let Servers(servers) = Servers::load(store, scope, None)?;
         let homes = servers
             .iter()
-            .map(|server| {
-                prefixes::containing_net(entries, scope, &server.net)
-                    .map(|entry| entry.prefix.id.clone())
-            })
+            .map(|server| prefixes::containing_net(entries, scope, &server.net).cloned())
             .collect();
         let claims = Claims::in_scope(store, scope)?.list();
         let first = |taken: &crate::model::Taken| net::addr(&taken.first).ok();
@@ -269,33 +266,71 @@ impl Book {
         })
     }
 
-    /// The servers of a block: those whose network belongs to it, and those of
-    /// a network it is a part of.
+    /// The servers of a block: those of its network, and those of a network it
+    /// is a part of. What is handed out in a smaller network inside it says
+    /// nothing about the block: see [`Book::within`].
     fn servers_of(&self, entry: &Entry) -> Vec<&Server> {
         self.servers
             .iter()
             .zip(&self.homes)
             .filter(|(server, home)| {
-                home.as_deref() == Some(entry.prefix.id.as_str())
-                    || (server.net != entry.net
-                        && server.net.contains_net(&entry.net)
-                        && server
-                            .runs
-                            .as_ref()
-                            .is_none_or(|runs| !clipped(runs, &entry.net).is_empty()))
+                if server.net == entry.net {
+                    // Two sites may have a block of the same network each.
+                    return home.as_ref().is_none_or(|home| {
+                        home.net != server.net || home.prefix.id == entry.prefix.id
+                    });
+                }
+                server.net.contains_net(&entry.net)
+                    && server
+                        .runs
+                        .as_ref()
+                        .is_none_or(|runs| !clipped(runs, &entry.net).is_empty())
             })
             .map(|(server, _)| server)
             .collect()
+    }
+
+    /// The networks inside a block that somebody hands out addresses in and
+    /// nobody has made a block of, each as the block it would be. A plan that
+    /// says no more than "10.20.0.0/16: HQ" has all of them in there, and a
+    /// full one must not be hidden by the room in the others.
+    fn within(&self, entry: &Entry) -> Vec<Entry> {
+        let mut found: Vec<Entry> = Vec::new();
+        for (server, home) in self.servers.iter().zip(&self.homes) {
+            let here = home
+                .as_ref()
+                .is_some_and(|home| home.prefix.id == entry.prefix.id);
+            if !here || server.net == entry.net || found.iter().any(|one| one.net == server.net) {
+                continue;
+            }
+            found.push(Entry {
+                prefix: Prefix {
+                    cidr: server.said.cidr.clone(),
+                    site: entry.prefix.site.clone(),
+                    dhcp_alert_pct: entry.prefix.dhcp_alert_pct,
+                    ..Prefix::default()
+                },
+                net: server.net.clone(),
+                scope: entry.scope.clone(),
+                parent_id: Some(entry.prefix.id.clone()),
+                depth: entry.depth + 1,
+                children: 0,
+            });
+        }
+        found.sort_by_key(|one| one.net.base);
+        found
     }
 
     /// Is this the block somebody has to hear about when the range is full? A
     /// part of a network says it in the network's own block.
     fn answers_for(&self, entry: &Entry) -> bool {
         entry.prefix.dhcp.is_some()
-            || self
-                .homes
-                .iter()
-                .any(|home| home.as_deref() == Some(entry.prefix.id.as_str()))
+            || self.servers.iter().zip(&self.homes).any(|(server, home)| {
+                server.net == entry.net
+                    && home
+                        .as_ref()
+                        .is_some_and(|home| home.prefix.id == entry.prefix.id)
+            })
     }
 
     /// What is handed out in a block by its servers: `None` when there is no
@@ -335,9 +370,21 @@ impl Book {
     /// The devices whose ARP table shows who is in a block: the router in front
     /// of it, or, where nobody knows which that is, whoever has an address in
     /// it. Each with its name and when that table was read.
+    ///
+    /// The router of a *part* of a network has its address elsewhere in that
+    /// network, so the whole of it counts as "in it".
     fn readers(&self, entry: &Entry, servers: &[&Server]) -> BTreeMap<&str, (&str, Option<i64>)> {
         let mut inside: BTreeMap<&str, &str> = BTreeMap::new();
         let mut routers: BTreeSet<&str> = BTreeSet::new();
+        let around = self
+            .networks
+            .iter()
+            .map(|(net, _, _)| net)
+            .chain(servers.iter().map(|server| &server.net))
+            .filter(|net| net.contains_net(&entry.net))
+            .max_by_key(|net| net.len)
+            .unwrap_or(&entry.net);
+        let in_it = |address: &Addr| around.contains_addr(address);
         let gateway = entry.prefix.gateway.as_deref();
         let is_gateway = |ip: &str| {
             gateway == Some(ip)
@@ -346,7 +393,7 @@ impl Book {
                     .any(|server| server.said.gateways.iter().any(|one| one == ip))
         };
         for (_, address, found) in &self.networks {
-            if found.shut || !entry.net.contains_addr(address) {
+            if found.shut || !in_it(address) {
                 continue;
             }
             inside.insert(&found.device_id, &found.device);
@@ -355,7 +402,7 @@ impl Book {
             }
         }
         for (address, sighting) in &self.interfaces {
-            if !entry.net.contains_addr(address) {
+            if !in_it(address) {
                 continue;
             }
             inside.insert(&sighting.device_id, &sighting.device);
@@ -364,7 +411,7 @@ impl Book {
             }
         }
         for (address, taken) in &self.shared {
-            if entry.net.contains_addr(address)
+            if in_it(address)
                 && let Some(device_id) = &taken.device_id
             {
                 routers.insert(device_id);
@@ -492,21 +539,39 @@ impl Book {
         }))
     }
 
-    /// As much of [`Book::fill`] as a row of the tree shows.
+    /// As much of [`Book::fill`] as a row of the tree shows. A network in there
+    /// that is running out goes before the block's own range that is not: it
+    /// has no row of its own to say so.
     pub fn mark(
         &self,
         store: &Store,
         settings: &Settings,
         entry: &Entry,
     ) -> AppResult<Option<FillMark>> {
-        Ok(self.fill(store, settings, entry)?.and_then(|fill| {
-            let pct = fill.pct?;
-            Some(FillMark {
-                pct,
-                over: fill.limit_pct.is_some_and(|limit| pct >= f32::from(limit)),
-                says: fill.says,
-            })
-        }))
+        let mark = |entry: &Entry, of: &str| -> AppResult<Option<FillMark>> {
+            Ok(self.fill(store, settings, entry)?.and_then(|fill| {
+                let pct = fill.pct?;
+                Some(FillMark {
+                    pct,
+                    over: fill.limit_pct.is_some_and(|limit| pct >= f32::from(limit)),
+                    says: format!("{of}{}", fill.says),
+                })
+            }))
+        };
+        let own = mark(entry, "")?;
+        if own.as_ref().is_some_and(|own| own.over) {
+            return Ok(own);
+        }
+        let mut worst: Option<FillMark> = None;
+        for inner in self.within(entry) {
+            let found = mark(&inner, &format!("{}: ", inner.prefix.cidr))?;
+            if let Some(found) = found.filter(|found| found.over)
+                && worst.as_ref().is_none_or(|worst| found.pct > worst.pct)
+            {
+                worst = Some(found);
+            }
+        }
+        Ok(worst.or(own))
     }
 }
 
@@ -701,8 +766,12 @@ pub fn facts(app: &App, settings: &Settings, entries: &[Entry], entry: &Entry) -
         // same; what a single router has in the block may be just its own.
         let mut by_device: BTreeMap<&str, (Vec<String>, ReadFrom)> = BTreeMap::new();
         for (address, taken) in &book.shared {
-            let (true, Some(device_id)) = (entry.net.contains_addr(address), &taken.device_id)
-            else {
+            // That of a smaller network in here is the gateway of that one.
+            let of_a_part = book.networks.iter().any(|(net, _, _)| {
+                *net != entry.net && entry.net.contains_net(net) && net.contains_addr(address)
+            });
+            let here = entry.net.contains_addr(address) && !of_a_part;
+            let (true, Some(device_id)) = (here, &taken.device_id) else {
                 continue;
             };
             let (list, _) = by_device.entry(device_id).or_insert_with(|| {
@@ -845,6 +914,18 @@ pub fn facts(app: &App, settings: &Settings, entries: &[Entry], entry: &Entry) -
     let served_by = filled(typed_who, said_who, mentions);
 
     let fill = book.fill(store, settings, entry)?;
+    let mut within = Vec::new();
+    for inner in book.within(entry) {
+        let servers = book.servers_of(&inner);
+        within.push(Within {
+            cidr: inner.prefix.cidr.clone(),
+            range: book
+                .configured_range(&servers, &inner.net)
+                .map(|runs| ranges_of(family, &runs)),
+            servers: servers.iter().map(|server| server.said.clone()).collect(),
+            fill: book.fill(store, settings, &inner)?,
+        });
+    }
     Ok(Facts {
         range,
         gateway,
@@ -854,6 +935,7 @@ pub fn facts(app: &App, settings: &Settings, entries: &[Entry], entry: &Entry) -
         servers: servers.iter().map(|server| server.said.clone()).collect(),
         relays,
         fill,
+        within,
     })
 }
 
@@ -951,7 +1033,8 @@ pub fn full_key(scope: &str, cidr: &str) -> String {
     }
 }
 
-/// Every range there is, each once, in the block it belongs to.
+/// Every range there is, each once: that of a network nobody made a block of
+/// under the network's own address.
 pub fn ranges(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Vec<Range>> {
     let store = app.store();
     let mut books: BTreeMap<&str, Book> = BTreeMap::new();
@@ -961,28 +1044,36 @@ pub fn ranges(app: &App, settings: &Settings, entries: &[Entry]) -> AppResult<Ve
             books.insert(&entry.scope, Book::load(app, &entry.scope, entries)?);
         }
         let book = &books[entry.scope.as_str()];
-        if !book.answers_for(entry) {
-            continue;
+        let mut blocks = book.within(entry);
+        for inner in &mut blocks {
+            if !entry.prefix.name.is_empty() {
+                inner.prefix.name = format!("in {}", entry.prefix.name);
+            }
         }
-        let Some(fill) = book.fill(store, settings, entry)? else {
-            continue;
-        };
-        let servers = book.servers_of(entry);
-        let device_id = servers
-            .first()
-            .map(|server| server.said.device_id.clone())
-            .or_else(|| {
-                let readers = book.readers(entry, &servers);
-                readers.keys().next().map(|id| (*id).to_string())
+        if book.answers_for(entry) {
+            blocks.push(entry.clone());
+        }
+        for block in blocks {
+            let Some(fill) = book.fill(store, settings, &block)? else {
+                continue;
+            };
+            let servers = book.servers_of(&block);
+            let device_id = servers
+                .first()
+                .map(|server| server.said.device_id.clone())
+                .or_else(|| {
+                    let readers = book.readers(&block, &servers);
+                    readers.keys().next().map(|id| (*id).to_string())
+                });
+            ranges.push(Range {
+                key: full_key(&block.scope, &block.prefix.cidr),
+                scope: block.scope,
+                cidr: block.prefix.cidr,
+                name: block.prefix.name,
+                device_id,
+                fill,
             });
-        ranges.push(Range {
-            key: full_key(&entry.scope, &entry.prefix.cidr),
-            scope: entry.scope.clone(),
-            cidr: entry.prefix.cidr.clone(),
-            name: entry.prefix.name.clone(),
-            device_id,
-            fill,
-        });
+        }
     }
     Ok(ranges)
 }
