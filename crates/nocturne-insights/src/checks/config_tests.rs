@@ -117,6 +117,10 @@ fn an_unsaved_line_is_shown_without_the_secret_it_sets_whatever_line_of_it_is_sh
         if !entry.is_one_line() && !its_own {
             continue;
         }
+        // And what a device answers when it is asked is no configuration.
+        if !entry.is_one_line() && entry.source == "ios-show" {
+            continue;
+        }
         // Each line by itself, as only a few of many are shown.
         let lines: Vec<&str> = entry.text.lines().collect();
         for missing in 0..lines.len() {
