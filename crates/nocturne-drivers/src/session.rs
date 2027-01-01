@@ -1499,7 +1499,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn what_follows_a_line_break_in_a_password_is_not_typed_at_the_prompt_after_it() {
-        let login = |password: &str, username: &str| {
+        async fn login(password: &str, username: &str) -> Result<CliSession, DriverError> {
             CliSession::start(
                 Box::new(FakeDevice::console("SW1")),
                 platform(),
@@ -1511,7 +1511,8 @@ mod tests {
                 &SessionOptions::default(),
                 None,
             )
-        };
+            .await
+        }
         // The end of the line a password was copied with is no part of it.
         assert!(login("pw\r\n", "admin").await.is_ok());
         // With the right password in front the login would succeed and the
