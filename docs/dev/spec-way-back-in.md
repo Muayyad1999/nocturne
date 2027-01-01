@@ -136,9 +136,14 @@ work, and to unlock. It answers with `vault_locked`: a terminal, *Test connectio
 sentence for each.
 
 The details are in `docs/dev/features/{monitor,logs,config,automation,assistant}.md`.
-Not covered: a change that is being applied works in the one session it opened.
-Should that session be lost *and* the vault be locked by somebody at that moment,
-the engine cannot log in again to undo it, and the dead-man switch is what is left.
+
+**A change that is being applied** when somebody locks the vault works in the one
+session it has opened, with the backup and the undo it has in hand: it is made,
+checked and saved, or undone, as if nobody had. Not covered: should that session be
+lost as well, the engine cannot log in again to undo it. The dead-man switch stays
+armed and is what is left, and each try to reconnect says in the change's record that
+the vault is locked. A device that had its turn still to come fails with that reason,
+and nothing was sent to it.
 
 ## 3. The question, on every page (`ui/src/app/VaultGate`)
 
@@ -146,8 +151,9 @@ While `vault.state` is `locked`, a dialog lies over whatever page is open:
 
 * **Unlock Nocturne**: "Its stored passwords are behind a master password. Until it
   is entered, *what stands still*." The clause is worked out from what is
-  configured: "devices cannot be logged in to, SNMP is not read, and 3 notification
-  channels send nothing (5 notices wait)". What is not configured is not claimed.
+  configured: "devices cannot be logged in to, SNMP is not read, 3 notification
+  channels send nothing (5 notices wait), 1 log forwarder sends nothing, and the
+  assistant takes no message". What is not configured is not claimed.
 * The master password: `autocomplete="current-password"`, a button that shows it,
   and "Caps Lock is on" when it is. Wrong: "That is not the master password.", and
   the field stays, its text selected so that typing replaces it. After several:
@@ -163,7 +169,7 @@ While `vault.state` is `locked`, a dialog lies over whatever page is open:
 
 **Carried on without**, a band stands at the top of every page: "**The vault is
 locked:** devices cannot be logged in to, SNMP is not read, and 3 notification
-channels send nothing." [Unlock…]. The command palette has *Unlock the vault…* for
+channels send nothing." [Unlock…]. It names the same things as the dialog. The command palette has *Unlock the vault…* for
 as long. That answer is about this one locking and this window (`sessionStorage`, by
 `since`): a reload does not ask again; a restart, somebody locking it again, or
 another window does.
@@ -243,7 +249,9 @@ The two that decide something refuse a parameter they do not know: with a misspe
 
 A host is its address (or name) and port. An IPv6 address is one address however it
 is written; under another spelling the next connection would be a first contact, and
-any key would be taken. Keys remembered before that was so are put under the one
+any key would be taken. What is listed, announced and said in an error has the short
+spelling in lower case, whatever the device's address looks like in the inventory, so
+that a failure, the question about it and its answer find each other. Keys remembered before that was so are put under the one
 spelling at start. A name and the address it stands for are two hosts, as for
 OpenSSH. Two devices with the same address behind two different jump hosts are one
 host here, and one of the two is refused (known limit).
@@ -323,9 +331,9 @@ Enter changes nothing.
   it…]. *Test connection* offers [Look at the key…] where the refusal is shown; when
   that key has been decided about meanwhile, the button says so. An **alert** about a
   device whose key is refused offers the same, whatever the alert is about.
-  What a test came back with stays for as long as the form is open. A device is read again after
-  every poll and every test, and the form used to be filled anew each time: what
-  somebody had typed was gone, and the button with it.
+  What a test came back with stays for as long as the form is open. A device is read
+  again after every poll and every test, and the form used to be filled anew each
+  time: what somebody had typed was gone, and the button with it.
 
 ## 6. A device that is only logged in to
 
@@ -356,6 +364,7 @@ silence is how it always is, so it says nothing in between either.
 | `a_misspelled_parameter_does_not_take_the_password_away`, `the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`, `a_password_is_not_repeated_even_to_say_that_it_cannot_be_one`, `wrong_passwords_slow_the_next_one_down_whichever_method_they_came_through`, `a_key_file_from_before_the_master_password_opens_the_locked_vault`, `a_vault_locked_while_its_password_is_changed_is_not_opened_unrecorded` | `crates/nocturne-app/src/vault/{rpc,attempts}.rs` |
 | `a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about` | `crates/nocturne-app/src/vault.rs` |
 | `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged`, `a_wrong_key_that_comes_and_goes_is_one_finding_and_keeps_its_first_hour`, `a_key_is_known_however_its_ipv6_address_is_written` | `crates/nocturne-app/src/connect/hostkeys.rs` |
+| `a_change_is_finished_in_the_session_it_has_when_the_vault_is_locked_meanwhile`, `a_change_that_fails_its_checks_is_undone_although_the_vault_was_locked_meanwhile`, `a_session_lost_behind_a_locked_vault_leaves_the_guard_armed_and_the_record_says_why` | `crates/nocturne-changes/tests/locked.rs`, over a real SSH server |
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |
 | What a screen says of a channel, a forwarder, a schedule or a login that waits, and its way to the password | `ui/src/pages/{monitoring,logs,automation,devices}/*.test.ts(x)`; a channel in the browser test too |
 | "keeps what was typed and what the test came back with when the device is read again" | `ui/src/pages/devices/rereadDevice.test.tsx` |
