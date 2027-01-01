@@ -1,0 +1,23 @@
+[
+ {
+  "name": "who tested a cable is whoever the list says",
+  "file": "crates/nocturne-places/src/ops/cable.rs",
+  "old": "if !was.contains(test) {",
+  "new": "if was.contains(test) {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "the key of a decision is anything",
+  "file": "crates/nocturne-cabling/src/op/decide.rs",
+  "old": "if Ref::parse(&format!(\"decision:{}\", op.key)).is_none() {",
+  "new": "if op.key.is_empty() && false {",
+  "test": "cargo test -p nocturne-places --test places"
+ },
+ {
+  "name": "how one gets in is asked at the building first",
+  "file": "crates/nocturne-places/src/tree/one.rs",
+  "old": "chain.iter().find_map(|at| {\n            let text",
+  "new": "chain.iter().rev().find_map(|at| {\n            let text",
+  "test": "cargo test -p nocturne-places --test places"
+ }
+]
