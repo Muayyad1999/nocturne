@@ -1,0 +1,1 @@
+{"server": null, "commands": ["cd ui && pnpm exec playwright test tests/way-back-in.shots.ts --project=shots --retries 0 -g night; true", "git fetch -q --depth 1 origin wip/next && git checkout -q FETCH_HEAD -- ui/src/design ui/src/app && cd ui && pnpm exec playwright test tests/way-back-in.shots.ts --project=shots --retries 0 -g night; true"], "tests": [], "keep": []}
