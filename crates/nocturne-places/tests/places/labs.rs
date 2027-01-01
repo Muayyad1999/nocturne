@@ -74,9 +74,22 @@ async fn a_lab_device_never_goes_into_a_real_place() {
         assert_eq!(asked["ops"][0]["status"], "stopped", "{asked}");
         assert_eq!(problems(&asked, 0)[0].1, code, "{asked}");
     }
-    // In no number of the campus and on no tile of it.
+    // In no number of the campus and on no tile of it, nor what nobody put
+    // anywhere yet.
+    world
+        .device_with(
+            json!({"name": "R2", "transport": "sim", "lab": {"lab_id": "lab1", "node": "R2"}}),
+        )
+        .await;
     let list = world.ask("places.list", json!({})).await;
-    assert_eq!(list["without_place"], 1, "SW-1, and not the lab's R1");
+    assert_eq!(
+        list["without_place"], 1,
+        "SW-1, and not the lab's R1 and R2"
+    );
+    let tray = world
+        .ask("places.contents", json!({"tray": "without_place"}))
+        .await;
+    assert_eq!(names(&tray["rows"]), ["SW-1"], "the same that are counted");
     let tiles = world
         .ask("places.summary", json!({"level": "building"}))
         .await;

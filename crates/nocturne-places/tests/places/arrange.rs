@@ -210,6 +210,19 @@ async fn a_decision_and_a_remark_are_records_like_any_other() {
         said.contains("It moves in May.") && said.contains("The door sticks."),
         "{said}"
     );
+    // "Not now" ends by itself, after the days of the settings.
+    let decided = &changes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["after"]["do"] == "ignore")
+        .expect("the decision")["after"];
+    let (from, until) = (&decided["src"]["at"], &decided["until"]);
+    assert_eq!(
+        until.as_i64().unwrap() - from.as_i64().unwrap(),
+        30 * 86_400_000,
+        "{decided}"
+    );
     world
         .ask("places.undo", json!({"step": done["step"]}))
         .await;
