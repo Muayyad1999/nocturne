@@ -1141,6 +1141,7 @@ The console is a raw byte stream, exactly like a serial console or an SSH shell:
 * `?` (immediate, no Enter) prints context help: at a word boundary the list of
   valid next words with descriptions; mid-word the matching completions; then
   the prompt and the partial line are redrawn. `Tab` completes a unique prefix.
+  `Ctrl-V` makes the next key a letter: `Ctrl-V ?` puts a `?` into the line.
 * Any unambiguous abbreviation is accepted (`sh ip int br`, `conf t`, `int
   g0/1`, `wr`, `no sh`). Ambiguous → `% Ambiguous command:  "…"`. Unknown →
   the classic caret marker line plus `% Invalid input detected at '^' marker.`
@@ -1181,6 +1182,17 @@ access-list counters | port-security`, `terminal length|width|monitor`,
 `clock set`, `debug`/`undebug all` (accepted), `do <exec cmd>` from any config
 mode, `delete`/`dir` (tiny fake flash: `dir` lists `vlan.dat`,
 `config.text`).
+
+**The saved configuration.** A device that boots from text somebody else
+wrote (a lab file, the backup of a real device) and refuses no line of it holds
+that configuration in its own writing afterwards, as after `write memory`:
+`show startup-config`, `Lab::startup_config` and the size in `dir` are of that,
+so a device nobody has touched is never "not saved". A restart starts from it,
+so a password given in words keeps the hash the device made of it. The text
+itself stays with the device for `Lab::to_spec`, because a lab file and a copy
+of the lab need the password that the hash no longer tells; the first save
+replaces it. A device that refused a line goes on showing the text it was
+given: it does not run what it was told to start with, and that must be seen.
 
 **The scheduled reload** is the dead-man switch the `cisco_ios` device type
 arms before a change it rates high risk (`reload in {minutes}`) and takes

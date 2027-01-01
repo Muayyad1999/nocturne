@@ -12,14 +12,20 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod compare;
 mod console;
 mod design;
 mod devices;
 mod expose;
+mod login;
 mod model;
+mod ports;
+mod ready;
 mod redact;
 mod runtime;
 mod twin;
+mod vlans;
+mod words;
 
 pub use model::{LabRecord, LabSummary, LabView, Settings};
 

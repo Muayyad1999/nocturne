@@ -188,7 +188,12 @@ export function useDemoLab(): UseMutationResult<{ id: string }, RpcError, void> 
   const queryClient = useQueryClient();
   return useMutation<{ id: string }, RpcError, void>({
     mutationFn: async () => {
-      const lab = await rpc<{ id: string }>('labs.create', { example: 'demo' });
+      const lab = await rpc<{ id: string }>('labs.create', {
+        example: 'demo',
+        // Read and backed up as soon as it runs, so that there is something
+        // to ask about; see `pages/lab/TryIt.tsx`.
+        first_read: true,
+      });
       await rpc('labs.start', { id: lab.id });
       return lab;
     },

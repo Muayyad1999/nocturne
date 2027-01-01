@@ -1,4 +1,4 @@
-/* Two halves of one address, never merged into one. */
+/* One address: who has it, what was written, what was seen. Never merged. */
 
 .body {
   display: flex;
@@ -49,11 +49,56 @@
   font-weight: var(--fw-regular);
 }
 
-.quiet,
-.hint {
+.quiet {
   margin: 0;
   color: var(--text-3);
   font-size: var(--fs-11);
+  line-height: 1.5;
+}
+
+/* The block it is in, as a link that stays in this screen. */
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+
+.link:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.holders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: var(--sp-8);
+}
+
+.reasons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reasons > li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-6) var(--sp-12);
+  border-left: 2px solid var(--maint);
+  color: var(--text-1);
+  font-size: var(--fs-12);
   line-height: 1.5;
 }
 
@@ -151,8 +196,7 @@
   gap: var(--sp-6);
 }
 
-.device {
-  color: var(--text-1);
+.sightingHead a {
   font-size: var(--fs-12);
   font-weight: var(--fw-medium);
 }
