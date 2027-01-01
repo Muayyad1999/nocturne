@@ -373,6 +373,16 @@ async fn a_live_channel_string_that_disagrees_is_a_partial_problem() {
     assert_eq!(snapshot.problems, []);
     assert_eq!(only(&snapshot).auto_channel, Some(false));
 
+    // A radio that is off prints the name and nothing after it.
+    let blank = with(
+        ROUTER,
+        "        width_mhz: \"(channel",
+        "        width_mhz: \"' ' if status else (channel",
+    );
+    let snapshot = read(&blank, MASTER, "status: disabled\n").await;
+    assert_eq!(snapshot.problems, []);
+    assert_eq!(only(&snapshot).auto_channel, Some(false));
+
     for (live, says) in [
         ("5180/20/an", r#"its channel now is "20" (width)"#),
         // Something was printed, and it is not the configured channel.

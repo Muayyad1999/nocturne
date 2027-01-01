@@ -593,7 +593,7 @@ problem:
 |---|---|
 | `interface` | The radio interface. |
 | `stack` | Which of the platform's radio stacks the row was read from (RouterOS: `wireless`, `wifi`, `w60g`). The collector writes it, from the step's own `stack`; leave it out of `map`. |
-| `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Map the platform's mode words onto these three, and give nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
+| `role` | `master` (the end that owns the frequency: an access point, a bridge), `slave` (the end that looks for it: a station) or `other` (a mode that is neither, such as a sniffer or an alignment mode). Say which mode word is which in the stack's `roles` and map `mode`; the collector writes the role. A stack without `roles` maps it itself, onto these three words, and gives nothing when the mode was not read: any other word is refused, and a mode nobody read is not `other`. |
 
 Everything else is optional, and a figure the device does not print is left
 out, never written as zero:
@@ -602,23 +602,23 @@ out, never written as zero:
 |---|---|
 | `default_name` | The factory name the configuration export addresses the radio by. |
 | `mode` | The platform's own word for the mode. |
-| `single_peer` | The master serves one station only (its mode, or a cap of one read from the device). |
+| `single_peer` | The master serves one station only (its mode, or a cap of one read from the device). Written by the collector from the stack's `single_peer`; leave it out of `map`. Absent is "cannot be told". |
 | `virtual_of` | The physical radio a virtual interface sits on; `none` for a physical one. |
 | `enabled`, `mac`, `ssid`, `band` | As the device prints them. |
 | `bssid` | A station's own statement of the access point it is connected to. |
 | `name` | What the peer sees this radio as. |
 | `protocol` | `802.11`, `nv2`, `nstreme`. |
-| `state`, `radar_wait` | The live status word, and whether it is one of the words for waiting out a radar check. |
+| `state`, `radar_wait` | The live status word, and whether it is one of the stack's `radar_wait_states`. |
 | `frequency_mhz` | The control frequency in use now. |
-| `width_mhz`, `offset_mhz` | The width of the whole channel, and its centre minus the control frequency (may be negative). |
+| `width_mhz`, `offset_mhz` | The width of the whole channel, and its centre minus the control frequency (may be negative). For a master they come from `configured_width` through the stack's `layout`, where it has one; map what the device says of its channel now all the same, and a radio on which the two disagree is named. For a slave, map them only from a live figure. |
 | `configured_frequency`, `configured_width` | As written in the configuration: a number, `auto`, a channel name. |
 | `scan_list` | A station's list of places to look, as written (`default,5560`). |
-| `scan_numbers`, `scan_opaque` | The plain frequencies in that list, comma separated, and the entries that are not plain frequencies (`default`, a list name, a range). |
+| `scan_numbers`, `scan_opaque` | The plain frequencies in that list, comma separated, and the entries that are not plain frequencies (`default`, a list name, a range). Written by the collector where the stack has a `scan_list`. |
 | `scan_effective` | The list the device says it will walk, where it prints one. |
 | `country`, `regulatory_mode`, `installation` | The regulatory settings, as written. |
 | `tx_power_dbm`, `noise_floor_dbm` | Where the platform prints them. |
 | `peers` | How many peers are registered. |
-| `auto_channel` | The radio chooses its own channel. |
+| `auto_channel` | A master chooses its own channel. The collector writes `false` for a slave, and leaves it out for a master whose channel is in doubt. |
 | `managed_by` | What else owns the radio's settings (`capsman`, `nv2-sync`); `none` when nothing does. |
 
 **"No" is an answer.** Where a field answers a question, map the device's
@@ -627,8 +627,8 @@ false`. Left out, the field says "not read", and a radio whose answer was not
 read is never taken for one that said no.
 
 A `radio_peers` row must name its `interface` and the peer's `peer_mac`; a
-row without the MAC is dropped and counted as a problem. The rest is
-optional: `peer_name`, `signal_dbm` (what this end receives), `signal_chains`
+row without the MAC is dropped and counted as a problem. `stack` is written by
+the collector, as in `radio`. The rest is optional: `peer_name`, `signal_dbm` (what this end receives), `signal_chains`
 (per chain, `-61,-63`), `remote_signal_dbm` (what the peer says it
 receives), `noise_floor_dbm`, `snr_db`, `tx_rate_bps`, `rx_rate_bps`,
 `tx_mcs`, `rx_mcs`, `tx_quality_pct`, `rx_quality_pct`, `quality_kind`,
@@ -740,6 +740,166 @@ The steps that list a stack are run first, wherever they stand, and then the
 others in their order; and a kind that has a `per: row` step is collected after
 the other kinds. A radio that does not answer ends the session: this way it
 costs the details that were still to be asked for, and never a table.
+
+#### What the words of a stack mean
+
+A stack says more than its name. Its tables turn the words the device prints
+into the fields everything else works with, so that no expression and no Rust
+has to know them:
+
+| Key of a stack | Meaning |
+|---|---|
+| `roles: {master, slave}` | The platform's mode words for each end. Any other mode is `other`. |
+| `single_peer: {modes, cap}` | The modes in which a master takes one station only, and the cap on its stations that means the same: `{property, equals}`, the property as the listing prints it. |
+| `layout` | Configured width → `{width, offset}` in MHz: the width of the whole channel, and its centre minus the control frequency. Leave out the forms in which the device chooses. A width that is in no row, on a master that does not choose, is named in a **partial** problem. |
+| `scan_list: {split, number}` | What stands between two entries, and what the whole of an entry matches when it is a plain frequency. Every other entry is *opaque* and covers nothing, whatever it looks like: what `default` stands for only the device knows. |
+| `radar_wait_states` | The words of `state` for waiting out a radar check. |
+| `provides` | Per protocol, the figures the platform gives: `signal`, `remote_signal`, `noise_floor`, `snr`, `quality`, `retries`, `rates`, `uptime`, `distance`. One that is not listed is "not available", which is not the same as one that was not read. |
+| `rates` | Band → `ht` or `vht`, the rate table. |
+| `owner` | `master` (the default), or `both` where each end is configured with the frequency; such a pair is only read. |
+| `follow` | How the slave arrives after the master moved: `scan` (it walks its list) or `protocol` (the master announces the move). |
+| `since` | The software version the stack's lines exist from, as numbers and dots. |
+
+And three keys hold for every stack of the profile: `radio.reach` lists the
+interface kinds that are `wired`, `bridges`, `vlans` and `bonds`, which is how
+Nocturne tells whether it reaches a device over the very link it is about to
+move; `radio.guard` is described below; and `radio.simulated` belongs to the
+simulator's own profile. A profile of yours cannot set it, and a profile that
+`extends` one that does is not given it.
+
+#### What is asked of a radio, and what is changed on it
+
+Everything a change of channel needs is data too. This is an invented
+platform; no profile Nocturne ships has such a section yet:
+
+```yaml
+# profile
+id: example_radio_change
+name: Example (a radio that can be moved)
+description: A radio whose channel can be changed, with a revert the device runs by itself.
+maturity: experimental
+policy:
+  read_only: ['^show\b']
+  disruptive: ['^radio \S+ scan\b']
+radio:
+  stacks:
+    radio:
+      menu: '^radio '                      # the configuration lines of this stack
+      line: '^radio {default_name} '       # the one line that is a radio
+      line_parser: {regex: '(?P<key>[a-z-]+)=(?P<value>\S+)'}   # takes it apart
+      roles: {master: [root], slave: [non-root]}
+      follow: scan
+      layout:
+        "20": {width: 20, offset: 0}
+        "40-above": {width: 40, offset: 10}
+      scan_list: {split: ',', number: '[0-9]{4,5}'}
+      values:                              # what may be put into a command
+        interface: '[a-z]+[0-9]+'
+        default_name: '[a-z]+[0-9]+'
+        control_mhz: '[0-9]{4,5}'
+        scan_list: '[a-z0-9,]{1,200}'
+      refuse:
+        - {when: "managed_by != 'none'", why: "{managed_by} owns this radio's settings"}
+        - {when: auto_channel, why: this radio is choosing its own channel}
+      requires: [mode, country, regulatory_mode, configured_frequency, configured_width,
+                 managed_by, auto_channel, virtual_of, default_name]
+      config_fields: [configured_frequency, configured_width, scan_list, country, mode]
+      allowed:                             # what the device says it may use
+        steps:
+          - command: show radio channels {interface}
+            parser: {regex: '(?m)^(?P<mhz>\d{4}) +(?P<widths>\S+) +(?P<radar>yes|no)'}
+            map: {control_mhz: mhz, widths: "widths | split(',')", radar: "radar == 'yes'"}
+      survey:
+        - id: scan
+          command: radio {interface} scan
+          link_effect: down
+          measures: networks
+          max_s: 60
+          parser: {regex: '(?m)^(?P<mac>[0-9a-f:]{17}) +(?P<ssid>\S+) +(?P<mhz>\d{4})'}
+          map: {address: mac, ssid: ssid, control_mhz: mhz}
+      change:
+        set_channel: {lines: ['radio {interface} set channel {control_mhz}'], keys: [channel]}
+        set_scan: {lines: ['radio {interface} set scan-list {scan_list}'], keys: [scan-list]}
+      never: ['\bset (?:country|power|width)\b']
+      timing: {follow_estimate_s: 120, management_return_s: 60, measured: false}
+      unverified:
+        reads: [master, slave]
+        operations: {allowed: [master], scan: [master, slave], set_channel: [master], set_scan: [slave]}
+  reach: {wired: [ethernet], bridges: [bridge], vlans: [vlan], bonds: [bond]}
+  guard:
+    name: scheduled revert
+    body: ['schedule remove {name}', '{rollback}', 'log mark "{name} ran"']
+    join: '; '
+    escape: [['\', '\\'], ['"', '\"']]
+    arm: ['schedule add {name} every {delay} run "{body}"']
+    delay: '{seconds}s'
+    clock:
+      command: show clock
+      fields: {now: '^(\S+ \S+)'}
+      instant: '{now}'
+      formats: ['%Y-%m-%d %H:%M:%S']
+    check: show schedule {name}
+    armed: {run_count: 'runs=(\d+)', next_run: 'next=(\S+ \S+)', formats: ['%Y-%m-%d %H:%M:%S']}
+    tolerance_s: 10
+    mark_read: {command: show log, present: '{name} ran'}
+    disarm: ['schedule remove {name}']
+    leftover: {command: show schedule, name: '(?m)^(nocturne-guard-\S+)'}
+    line: '^schedule add nocturne-guard-'
+    effect: the device sets the old values back by itself
+    unverified: [master, slave]
+```
+
+| Key of a stack | Meaning |
+|---|---|
+| `menu`, `line`, `line_parser` | The stack's lines in the configuration, the one of a radio (`{default_name}` is put in as a literal), and a `regex` that takes that line apart: each match is one property, its groups are `key` and `value`. A match with an empty `key` is passed over. |
+| `values` | The pattern the **whole** of each value must match before it goes into a command: fields of the `radio` row, and `control_mhz`. A pattern that admits a space serves only where the value stands between double quotes, and one that admits a `"`, a `;` or a `$` serves nowhere. |
+| `allowed`, `effective_scan_list` | Reads: the channels the device says it may use (`control_mhz`, `widths`, `radar`, `max_power_dbm`, `restrictions`), and the list a slave will walk (`control_mhz`). `steps` have a `command`, a `parser`, a `map` and, from the second on, `merge_on`. Map `radar` to nothing when the device prints no mark: that is not "no radar". `allowed.indoor_only` lists the restriction words that mean "not outdoors". |
+| `survey` | Measurements that take the radio off the air: `link_effect` is `down`, `none` or `unknown` (the default, treated as `down`), `measures` is `networks`, `max_s` the longest it may take. Rows: `address`, `ssid`, `name`, `control_mhz`, `width_mhz`, `offset_mhz`, `signal_dbm`, `noise_floor_dbm`. |
+| `change` | The two things that are ever changed: `set_channel` on a master and `set_scan` on a slave. `keys` are the properties of the radio's line the change may alter, and no other. |
+| `never` | What no line sent to a radio may match, in any case. Put every regulatory setting here: most are ordinary writable properties, and "the device accepted it" protects nothing. |
+| `refuse`, `requires` | Radios nothing is planned for, each with a sentence in which `{field}` is the row's value; and the fields without which nothing is planned. |
+| `config_fields` | The fields of the row that are configuration, not live figures. |
+| `unbounded_power` | Regulatory modes in which the device does not lower its power by itself. |
+| `timing` | How long a slave takes to follow and the device to answer again, and whether that was `measured`. |
+| `unverified` | What has not met a real device (below). |
+
+`radio.guard` is the revert the *device* runs when nobody confirms in time. It
+differs from `config.guard` in that it carries the lines that undo the change:
+`{rollback}` in `body`. The body first removes its own entry, so that it runs
+once whatever becomes of the rest, and last leaves a mark, which is the only
+proof that it ran. The joined body goes through `escape`, one replacement after
+the other, and into `arm`. Its four reads (`clock`, `check`, `mark_read`,
+`leftover`) have patterns of their own, whose first group is the value. A date
+format is written with `%Y %m %d %e %b %a %H %M %S` and literal text.
+
+The loader refuses, among other things:
+
+* an `allowed`, `effective_scan_list` or guard read that `policy` does not class
+  as read-only, a survey it does not class as `disruptive`, and a line of
+  `change`, `arm` or `disarm` that is anything but a change;
+* a `{name}` with no pattern under `values`, and a command that does not name
+  its radio;
+* a `map` with a field the rows do not have, or without the one that makes it a
+  row;
+* a `refuse` rule over a field that is not in `requires`: a field nobody read is
+  empty, an empty one reads as "no", and the rule would let through the radio it
+  is there to stop;
+* a `change` in a stack that lacks anything the change rests on: `menu`, `line`,
+  `line_parser`, `never`, `timing`, `follow`, the `roles`, `layout` and `allowed`
+  for a channel, `scan_list` where the slave scans, and `radio.guard`; or that
+  does not require `mode`, `country`, `regulatory_mode`, `configured_frequency`,
+  `configured_width`, `managed_by`, `auto_channel`, `virtual_of` and
+  `default_name`.
+
+**Labels are by stack and by role.** A recording of a master says nothing about
+a slave, nor one of `wireless` about `wifi`. So neither `radio` nor
+`radio_peers` may stand in the profile's own `unverified` list. Each stack has
+`unverified.reads`, the roles whose reads have met no device, and
+`unverified.operations`, for each of `allowed`, `effective_scan_list`, a
+survey's `id`, `set_channel`, `set_scan`, `config_check` and `single_peer` the
+roles it was not checked on; the guard has a list of its own. While
+`single_peer` is listed the field is left out of every row, and while a slave's
+reads are listed so are its `width_mhz` and `offset_mhz`.
 
 ### `snmp`
 
@@ -1276,6 +1436,9 @@ What follows from it:
 * **The test fails as soon as a `recorded` capture covers a kind that is
   still listed.** The caveat comes off the day a recording arrives, in the
   same change — not whenever somebody remembers.
+
+The two radio kinds are labelled in the `radio:` section, per stack and role,
+and not here: see [`radio`](#radio-the-radio-stacks).
 
 `cisco_ios` and `mikrotik_routeros` list `qos`. If you have such a device,
 recording the command is read-only and takes a minute;
