@@ -367,8 +367,10 @@ impl<D: Device> Visit<'_, D> {
                 let heard = self.document(doc, target, false).await;
                 let heard = done(heard)?;
                 let edited = self.edited(&heard, steps, target, want)?;
-                let before = self.ours(&heard.tree, steps, property, target);
-                let after = self.ours(&edited.tree, steps, property, target);
+                // Two columns for a person, so nothing secret in either.
+                let shown =
+                    |tree: &Node| self.ours(&make.without_secrets(tree), steps, property, target);
+                let (before, after) = (shown(&heard.tree), shown(&edited.tree));
                 let touched = edited.touched.iter().map(|n| steps[*n]).collect();
                 let sends = match (&make.api.store, edited.changed) {
                     (Some(store), true) => vec![format!(
