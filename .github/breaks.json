@@ -1,0 +1,30 @@
+[
+ {
+  "name": "a configuration is read without the patterns of its type",
+  "file": "crates/nocturne-config/src/redact.rs",
+  "old": "Redactor::with_rules(&patterns).unwrap_or_default()",
+  "new": "Redactor::new()",
+  "test": "cargo test -p nocturne-config --lib"
+ },
+ {
+  "name": "the letter of an option is an article",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "(?i)(?:^|[^\\w-])(?:or|and|the|an?|your",
+  "new": "(?i)\\b(?:or|and|the|an?|your",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a password in an address is somebody's words",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "in_own_words(before) && !in_an_address &&",
+  "new": "in_own_words(before) &&",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "what a controller does with a community is the community",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "    if CONTROLLER.is_match(before) &&",
+  "new": "    if false && CONTROLLER.is_match(before) &&",
+  "test": "cargo test -p nocturne-ai --test secrets_corpus"
+ }
+]
