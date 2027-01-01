@@ -1131,8 +1131,11 @@ export interface CliSpec {
   pager?: { pattern: string; key: string } | null;
   newline: string;
   exit: string;
-  /** How the device itself is asked to ping `{address}`, in a form that ends by itself. */
-  ping?: string;
+  /**
+   * How the device itself is asked to ping `{address}`, in a form that ends by
+   * itself; `{count}` is how many packets. `null`: as its family is asked.
+   */
+  ping?: string | null;
   errors: string[];
   answers: { prompt: string; answer: string }[];
   unsolicited: string[];
