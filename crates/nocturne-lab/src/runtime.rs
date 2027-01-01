@@ -1627,6 +1627,36 @@ mod tests {
         }
     }
 
+    /// Loaded and settled, and only waiting for its turn to run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_that_comes_when_the_lab_has_just_been_loaded_still_ends_the_start() {
+        let (app, lab) = running_empty_lab().await;
+        let id = lab.id.clone();
+        app.rpc("labs.stop", json!({ "id": id })).await.unwrap();
+
+        let state = app.state::<LabsState>();
+        let lock = state.record_lock(&id);
+        let held = lock.lock();
+        let start = std::thread::spawn({
+            let (app, id, here) = (app.clone(), id.clone(), tokio::runtime::Handle::current());
+            move || here.block_on(app.rpc("labs.start", json!({ "id": id })))
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !starting(&app, &id) {
+            assert!(std::time::Instant::now() < deadline, "it never began");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // An empty lab is loaded in far less. Were it not, the start would be
+        // ended while it loads, which is as right.
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(end_loading(&state, &id));
+        drop(held);
+
+        assert_eq!(start.join().unwrap().unwrap_err().code, "cancelled");
+        assert!(running(&app, &id).is_none());
+        assert!(!starting(&app, &id));
+    }
+
     #[tokio::test]
     async fn a_writing_that_comes_after_the_stop_leaves_the_stopped_lab_as_it_is() {
         let (app, lab) = running_empty_lab().await;
