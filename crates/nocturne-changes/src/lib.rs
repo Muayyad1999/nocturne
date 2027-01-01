@@ -14,6 +14,7 @@ pub mod apply;
 pub mod autonomy;
 pub mod compare;
 pub mod db;
+mod meant;
 pub mod model;
 mod names;
 mod phrases;
@@ -25,7 +26,6 @@ pub mod rollback;
 pub mod rpc;
 mod sections;
 pub mod settings;
-mod typed;
 pub mod verify;
 
 pub use model::{Change, ChangeState, Intent, Options, Plan, Risk, RiskLevel};

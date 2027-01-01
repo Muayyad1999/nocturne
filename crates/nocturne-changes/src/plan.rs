@@ -26,6 +26,7 @@ use crate::apart::{self, Running};
 use crate::apply;
 use crate::compare;
 use crate::db;
+use crate::meant::{self, Configured, Doubt, Typed};
 use crate::model::{GuardPlan, Intent, Options, Plan, RiskLevel};
 use crate::names;
 use crate::protect;
@@ -33,7 +34,6 @@ use crate::redact::{self, Hider};
 use crate::risk;
 use crate::rollback::named;
 use crate::settings::Settings;
-use crate::typed::{self, Configured, Doubt, Typed};
 
 /// Apply `commands` to `running` and give back the predicted configuration.
 pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTree, ApplyReport) {
@@ -231,9 +231,9 @@ pub async fn plan_on(
     // What was asked for, in the words this device writes it in: everything
     // below goes by what a line says.
     let tree = ConfigTree::parse(&running, syntax);
-    let mut names = typed::Device::of(&tree, &platform, &device.name);
+    let mut names = meant::Device::of(&tree, &platform, &device.name);
     let asked = match intent {
-        Intent::Lines { lines } => typed::lines(lines, &mut names, &hide)?,
+        Intent::Lines { lines } => meant::lines(lines, &mut names, &hide)?,
         Intent::Intended {
             config,
             exact,
@@ -256,7 +256,7 @@ pub async fn plan_on(
                 text: mut config,
                 written,
                 mut doubts,
-            } = typed::config(&config, *exact, &mut names)
+            } = meant::config(&config, *exact, &mut names)
                 .map_err(|why| AppError::invalid(hide.text(&why)))?;
             // A port this device says nothing about has nothing set on it; it
             // is not one that is to go.
@@ -304,13 +304,13 @@ pub async fn plan_on(
             // An exact configuration is a device's own far more often than
             // somebody's: what is unusual in it was there before.
             if !exact {
-                typed::no_session_lines(&commands, &names, &hide).map_err(AppError::invalid)?;
+                meant::no_session_lines(&commands, &names, &hide).map_err(AppError::invalid)?;
                 doubts.extend(
-                    typed::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
+                    meant::short_lines(&commands, syntax, &hide).map_err(AppError::invalid)?,
                 );
             }
             // Of a whole configuration only what the change is about.
-            let written = typed::sent_for(written, &commands);
+            let written = meant::sent_for(written, &commands);
             Typed {
                 commands,
                 written,
