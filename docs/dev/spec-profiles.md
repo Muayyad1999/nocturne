@@ -403,9 +403,14 @@ is a person's own hands.
 `Platform::compile` holds a profile's own commands to its own `cli.typing`.
 
 The echo is recognised whichever way the console shows a help key typed as
-text (`who?`, `who^V?`), and a line that is still the beginning of the echo is
-not taken for the prompt: echoed a letter at a time, `Desk#7` is `Desk#` for a
-moment.
+text (`who?`, `who^V?`, `who\3F`), also behind a prompt it draws again. A line
+that is still the beginning of the echo is not taken for the prompt (echoed a
+letter at a time, `Desk#7` is `Desk#` for a moment), nor for a question or a
+pager: a description that says `[confirm]` is not answered, because the answer
+would be a key nobody approved.
+
+On Junos a blank is a key as well, which completes the word before it. That is
+turned off at login, by the first of the profile's `init` commands.
 
 Not covered: what a shell makes of a line once it has it (`!` recalls history
 in bash, an open quotation mark or a `\` at the end joins the next line), and

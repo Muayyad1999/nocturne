@@ -37,6 +37,8 @@ pub struct Habits {
     pub blank_completes: bool,
     /// The prompt, outside configuration mode and in it.
     pub prompts: [&'static str; 2],
+    /// Every letter draws the whole line again, the prompt in front of it.
+    pub redraws: bool,
     /// The letters a line holds; what is typed beyond them is dropped.
     pub longest: usize,
 }
@@ -53,6 +55,7 @@ impl Habits {
             bare_banner: true,
             blank_completes: false,
             prompts: ["SW1#", "SW1(config)#"],
+            redraws: false,
             longest: 253,
         }
     }
@@ -74,6 +77,18 @@ impl Habits {
             escape: None,
             banners: &["motd"],
             bare_banner: false,
+            longest: 4096,
+            ..Habits::worst()
+        }
+    }
+
+    /// RouterOS: the line is drawn again, prompt and all, for every letter.
+    pub fn routeros() -> Habits {
+        Habits {
+            banners: &[],
+            bare_banner: false,
+            prompts: ["[admin@MikroTik] > "; 2],
+            redraws: true,
             longest: 4096,
             ..Habits::worst()
         }
@@ -188,7 +203,14 @@ impl Console {
         }
         self.line.insert(self.cursor, byte);
         self.cursor += 1;
-        self.emit(&[byte]);
+        if self.habits.redraws {
+            self.emit(b"\r");
+            self.prompt();
+            let line = self.line.clone();
+            self.emit(&line);
+        } else {
+            self.emit(&[byte]);
+        }
     }
 
     fn take_back(&mut self, from: usize) {

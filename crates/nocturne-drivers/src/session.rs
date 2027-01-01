@@ -170,6 +170,8 @@ pub struct CliSession {
     warnings: Vec<String>,
     /// The line most recently sent, to recognise a prompt it renamed.
     last_sent: String,
+    /// The keys it was typed with, which is what some consoles echo.
+    last_keys: String,
     /// What the device showed before its first prompt (banner, message of the day).
     login_screen: String,
 }
@@ -193,6 +195,7 @@ impl CliSession {
             tap,
             warnings: Vec::new(),
             last_sent: String::new(),
+            last_keys: String::new(),
             login_screen: String::new(),
         };
         session.login(credentials, options.login_timeout).await?;
@@ -737,6 +740,8 @@ impl CliSession {
         self.drain().await;
         self.screen.clear_current_line();
         self.send_line(command, config_answers).await?;
+        // Kept: the answer to a question of the device is typed after it.
+        let keys = self.last_keys.clone();
         let seen = self
             .expect(
                 &[Target::Prompt],
@@ -747,12 +752,7 @@ impl CliSession {
             )
             .await?;
         self.adopt_prompt(&seen.line, false);
-        // The console may echo what was typed or what it made of it.
-        let typed = self
-            .platform
-            .keys_for(command, config_answers)
-            .unwrap_or_default();
-        Ok(strip_echo(seen.lines, command, &typed))
+        Ok(strip_echo(seen.lines, command, &keys))
     }
 
     /// Read until the line being drawn satisfies one of `targets`.
@@ -862,11 +862,17 @@ impl CliSession {
     /// has not ended a line since; only a banner is echoed on several.
     fn is_echo(&self, line: &str, first: bool) -> bool {
         let line = line.trim();
+        // RouterOS draws the prompt again in front of what is typed. The
+        // prompt alone is no echo.
+        let line = line
+            .strip_prefix(self.prompt_line.trim())
+            .map(str::trim_start)
+            .filter(|typed| !typed.is_empty())
+            .unwrap_or(line);
         (first || self.last_sent.contains('\n'))
-            && self
-                .last_sent
-                .split('\n')
-                .any(|row| row.trim().starts_with(line))
+            && drawings(&self.last_sent, &self.last_keys)
+                .iter()
+                .any(|text| text.split('\n').any(|row| row.trim().starts_with(line)))
     }
 
     /// A console line prints log messages whenever it likes, also right after
@@ -975,6 +981,7 @@ impl CliSession {
                 })?;
         self.note_sent(text);
         self.last_sent = text.to_string();
+        self.last_keys.clone_from(&keys);
         self.send_keys(&keys).await
     }
 
@@ -988,6 +995,7 @@ impl CliSession {
         })?;
         self.note_sent(name);
         self.last_sent = name.to_string();
+        self.last_keys = name.to_string();
         self.send_keys(name).await
     }
 
@@ -1044,14 +1052,21 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or(text)
 }
 
+/// How a console may show a command that was typed with these keys. Where
+/// they are more than the command (the key that makes `?` a letter), it shows
+/// the command, the keys, or the keys with that one drawn as `^V`.
+fn drawings(command: &str, keys: &str) -> [String; 3] {
+    [
+        command.to_string(),
+        keys.replace('\u{16}', "^V"),
+        keys.replace('\u{16}', ""),
+    ]
+}
+
 /// Remove the device's echo of the command from the head of the output.
-///
-/// `typed` is what was sent for it. Where that is more than the command (the
-/// key that makes `?` a letter), a console shows the command, the keys it was
-/// typed with, or those with the key drawn as `^V`.
-fn strip_echo(mut lines: Vec<String>, command: &str, typed: &str) -> String {
-    let drawn = typed.replace('\u{16}', "^V");
-    let silent = typed.replace('\u{16}', "");
+/// `keys` is what was typed for it.
+fn strip_echo(mut lines: Vec<String>, command: &str, keys: &str) -> String {
+    let [command, drawn, silent] = drawings(command, keys);
     let mut drop = 0;
     for ((row, drawn), silent) in command
         .split('\n')

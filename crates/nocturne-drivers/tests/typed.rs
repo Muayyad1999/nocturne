@@ -261,6 +261,21 @@ async fn a_text_that_looks_like_a_question_of_the_device_is_not_answered() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_question_in_a_text_is_not_answered_where_the_console_draws_its_prompt_before_it() {
+    let (mut session, seen) = session("mikrotik_routeros", Habits::routeros()).await;
+    // `\[y/N\]` is what RouterOS asks with, and the `?` is typed as `\3F`.
+    let line = r#"/system identity set name="reboot? [y/N] no""#;
+    let result = session.configure(&lines(&[line])).await.unwrap();
+    assert!(result.ok(), "{result:?}");
+    assert_eq!(
+        typed(&seen).1,
+        [r#"/system identity set name="reboot\3F [y/N] no""#]
+    );
+    // What comes back is the answer, without the echo.
+    assert_eq!(result.lines[0].output, "");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_blank_completes_nothing_on_a_console_where_it_is_a_key() {
     let (mut session, seen) = session("juniper_junos", Habits::junos()).await;
     // Cut short: one the console would complete, and one of which it would
@@ -353,6 +368,10 @@ impl Random {
                 *self.of(&['a', 'b', 'C', 'd', '7', '0', '-', '/', '.', ' '])
             };
             line.push(ch);
+            // What the device itself asks with.
+            if self.below(200) == 0 {
+                line.push_str(self.of(&["[confirm]", " --More-- ", "Source filename [a]?"]));
+            }
             // A text over several lines, as a banner has.
             if line.starts_with("banner") && self.below(25) == 0 {
                 line.push('\n');
@@ -371,7 +390,7 @@ impl Random {
 /// Whatever line it is: the console ran exactly this line and no other, or
 /// it was refused and the console received nothing at all.
 async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed: u64) -> usize {
-    let (mut session, seen) = session_as(platform, habits).await;
+    let (mut session, seen) = session_as(platform.clone(), habits).await;
     let mut random = Random(seed);
     let mut let_through = 0;
     let mut before = String::new();
@@ -386,6 +405,12 @@ async fn typed_whole_or_not_at_all(platform: Arc<Platform>, habits: Habits, seed
             Ok(result) => {
                 assert!(result.ok(), "{result:?}");
                 assert_eq!(ran, ["configure terminal", line.as_str(), "end"]);
+                let keys = platform.keys_for(&line, true).unwrap();
+                assert_eq!(
+                    String::from_utf8(bytes).unwrap(),
+                    format!("configure terminal\n{keys}\nend\n"),
+                    "nothing else was typed"
+                );
                 let_through += 1;
             }
             Err(DriverError::Untypable { .. }) => {
