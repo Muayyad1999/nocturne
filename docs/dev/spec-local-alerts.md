@@ -1006,7 +1006,8 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   a sound per severity, each with Play (`playSample`) and, below the
   channel's floor, "Not sent here"; the resolved sound; repeats (every 60
   seconds, at most 10 times in all, for critical only), with what the three
-  come to in a sentence ("… rings 10 times over 9m, then falls silent");
+  come to in a sentence ("… rings 10 times over 9m, then falls silent", and
+  which severities among them have no sound and so never ring);
   speech — Speak, "Include the device's name", "Include the alert's title"
   with its warning — and, built live by `spokenLine` and `notificationWords`
   on an example alert, the lines it will say, the notification it will show,
@@ -1038,15 +1039,16 @@ What deliveries 3 and 4 build on, exported from `ui/src/app/LocalAlerts/index.ts
   instead of "No channels", keeps the rows it had with the time they are
   from, and is read again on `vault.changed`, since a locked vault is a reason
   the engine gives for a channel that sends nothing. The rule editor's channel
-  picker lists screen channels with no change of its own. The alert drawer
+  picker lists screen channels like any other, and says so when the channels
+  could not be read. The alert drawer
   gains a line "Rang on: Nocturne screens" (from `alert.screens` and the
   channel list; "a deleted channel" for an id no longer listed; how many,
   where the list could not be read; no line when `[]`). The Alerts tab keeps
   the open alert in the address, `?alert=<id>`: a row that is opened puts it
   there, and the strip's Open, a click on a browser notification or a link
   from somebody else open it, whatever the table shows. The drawer reads it
-  with `alerts.get`, follows what others do with it, and says when it is not
-  kept any more.
+  with `alerts.get`, anew on every opening, follows what others do with it, and
+  says when it is not kept any more.
   Names in this screen's tables keep their own direction
   (`dir="auto"`): one in Arabic is cut at its end.
 * **Settings → This screen** (delivery 3; section id `screen`, shown when
@@ -1277,10 +1279,11 @@ In `ui/src/pages/monitoring/`:
 * `vocab.test.ts`: `every_channel_kind_and_sound_has_words`
 * `AlertDrawer.test.tsx` (new): `the_drawer_says_which_screen_channels_an_alert_rang_on`
 * `Alerts.test.tsx` (new): an alert opened by its address — among the rows,
-  fetched, gone, unreadable, and changed by somebody else while it is open
+  fetched, gone, unreadable, and changed by somebody else while it is open or
+  since it was last looked at
 * `Rules.test.tsx` (new): the table of channels — words, badges, no Delete
   for the built-in one, the question before a test, a list that could not be
-  read, a vault that was locked
+  read (in the rule editor too), a vault that was locked
 
 ### End to end (delivery 6)
 

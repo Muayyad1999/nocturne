@@ -114,6 +114,32 @@ it('lists that could not be read are not called empty', async () => {
   expect(row('Nocturne screens')).toBeDefined();
 });
 
+it('the rule editor does not take channels it could not read for none', async () => {
+  const rule = {
+    id: 'r1', name: 'Core down', enabled: true, severity: 'critical', for_s: 0, builtin: false, notify: ['wall'],
+    condition: { type: 'device_down' }, scope: { device_ids: [], sites: [], roles: [], tags: [], include_lab: false },
+  };
+  engine.answers['alerts.rules.list'] = [rule];
+  engine.answers['notify.channels.list'] = new RpcError('internal', 'disk full');
+  await page.open(<RulesTab />);
+  const cell = [...document.querySelectorAll('td')].find((td) => words(td).includes('Core down'));
+  act(() => void cell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await settle();
+  expect(words(dialog())).toContain('The channels could not be read: disk full. What this rule names is kept as it is.');
+  expect(words(dialog())).not.toContain('No channels yet');
+});
+
+it('rules sort by how bad their alerts are, not by the alphabet', async () => {
+  const scope = { device_ids: [], sites: [], roles: [], tags: [], include_lab: false };
+  engine.answers['alerts.rules.list'] = ['low', 'critical', 'info', 'medium', 'high'].map((severity) => ({
+    id: severity, name: `rule ${severity}`, enabled: true, severity, for_s: 0, builtin: false, notify: [], condition: { type: 'device_down' }, scope,
+  }));
+  await page.open(<RulesTab />);
+  await press([...(table('Alert rules')?.querySelectorAll<HTMLElement>('thead button') ?? [])].find((el) => words(el) === 'Severity'));
+  const names = [...(table('Alert rules')?.querySelectorAll('tbody tr') ?? [])].map((tr) => /rule (critical|high|medium|low|info)/.exec(words(tr))?.[1]);
+  expect(names.join()).toBe('critical,high,medium,low,info');
+});
+
 it('a channel held back by a locked vault is looked at again once the vault is open', async () => {
   engine.answers['notify.channels.list'] = [{ ...hook, refused: 'the vault is locked' }, builtin];
   await page.open(<RulesTab />);

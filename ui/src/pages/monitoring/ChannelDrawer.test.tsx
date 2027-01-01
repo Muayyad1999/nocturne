@@ -217,6 +217,16 @@ describe('a screen channel', () => {
     // High is the channel's floor: what is below it never comes, whatever the repeats are for.
     await put(list('Repeats are for'), 'info');
     expect(rhythm()).toBe('An alert from high up nobody acknowledges rings 10 times over 9m, then falls silent');
+    // Every severity reaches the channel, and info has no sound to repeat.
+    await put(list('Only from'), 'info');
+    expect(rhythm()).toBe('Every alert nobody acknowledges rings 10 times over 9m, then falls silent');
+    expect(text()).toContain('it stays on the strip. Without a sound, and so without a ring: info.');
+    await put(list('Only from'), 'high');
+    for (const which of ['critical', 'high']) await put(list(`Sound for ${which} alerts`), 'none');
+    expect(text()).toContain('An alert from high up does not ring at all: its sound above is None.');
+    await put(list('Sound for high alerts'), 'alarm');
+    expect(text()).toContain('without a ring: critical.');
+    await put(list('Sound for critical alerts'), 'siren');
     await put(input('Rings in all'), '1');
     expect(text()).toContain('rings once: one time in all leaves nothing to repeat.');
     await put(input('Rings in all'), 'x');
@@ -286,6 +296,29 @@ describe('a screen channel', () => {
     expect(engine.asked('notify.channels.save')).toMatchObject([
       { screen: { quiet: { from: '22:00', to: '07:00', days: ['fri'], keep: 'critical' } } },
     ]);
+  });
+
+  it('of two times the one that is missing is marked, before any day is', async () => {
+    await show(builtin());
+    await press(box('Make no sound and say nothing at certain hours'));
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) await press(box(day));
+    await put(input('Quiet to'), '');
+    await press(button('Save'));
+    expect(text()).toContain('Give both a start and an end.');
+    expect(document.activeElement).toBe(input('Quiet to'));
+    expect(input('Quiet from')?.getAttribute('aria-invalid')).toBeNull();
+    expect(box('Monday')?.getAttribute('aria-invalid')).toBeNull();
+    await put(input('Quiet to'), '22:00');
+    expect(text()).toContain('The start and the end have to differ.');
+    expect(input('Quiet from')?.getAttribute('aria-invalid')).toBe('true');
+    expect(input('Quiet to')?.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('one that somebody deleted meanwhile is said to be gone by its name', async () => {
+    engine.answers['notify.channels.save'] = new RpcError('not_found', 'channel `h4bsq` was not found');
+    await show(builtin());
+    await press(button('Save'));
+    expect(words(dialog()?.querySelector('[role="alert"]'))).toMatch(/^Nocturne screens was deleted while you had it open/);
   });
 
   it('a dozen choices are not thrown away by a slip on Escape', async () => {

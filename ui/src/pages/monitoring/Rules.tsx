@@ -138,7 +138,7 @@ function AlertRules() {
       id: 'severity',
       header: 'Severity',
       width: 112,
-      sortValue: (rule) => rule.severity,
+      sortValue: (rule) => severityRank(rule.severity),
       cell: (rule) => <StatusPill tone={severityTone(rule.severity)}>{severityLabel(rule.severity)}</StatusPill>,
     },
     {
@@ -224,7 +224,7 @@ function AlertRules() {
               size="compact"
               icon={SlidersHorizontal}
               title="No rules"
-              description="Nocturne ships with ten rules; if none is here, something is wrong with the store."
+              description="Nocturne ships with rules of its own; if none is here, something is wrong with the store."
             />
           }
         />

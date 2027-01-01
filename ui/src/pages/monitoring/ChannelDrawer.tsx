@@ -243,7 +243,9 @@ export function ChannelDrawer({ channel, onClose }: ChannelDrawerProps) {
         )}
         {save.error && refused === null && (
           <p className={styles.error} role="alert">
-            {save.error.message}
+            {channel && save.error.code === 'not_found'
+              ? `${channel.name} was deleted while you had it open, so there is nothing left to save this to.`
+              : save.error.message}
           </p>
         )}
         {testError && (

@@ -27,6 +27,7 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { formatCount } from '@/lib/format';
 import { AlertDrawer } from './AlertDrawer';
+import { useAlert } from './data';
 import styles from './Monitoring.module.css';
 import { SEVERITIES, severityLabel, severityRank, severityTone } from './vocab';
 
@@ -117,7 +118,7 @@ export function AlertsTab() {
   // Which alert is open is in the address: the strip, a browser notification
   // and a link somebody sent all open it there, whatever this table shows.
   const [search, setSearch] = useSearchParams();
-  const openId = search.get('alert');
+  const openId = search.get('alert') || null;
   const setOpen = (id: string | null) =>
     setSearch(
       (current) => {
@@ -129,7 +130,7 @@ export function AlertsTab() {
       { replace: true },
     );
   const row = all.find((alert) => alert.id === openId);
-  const read = useRpc<Alert>('alerts.get', { id: openId }, { enabled: openId !== null, invalidateOn: ['alerts.changed'] });
+  const read = useAlert(openId);
   // Both answers follow the same events; the later one is how it stands. The
   // row is there at once, and the other still there when the alert has left
   // the table — acknowledged, say, where only firing ones are listed.

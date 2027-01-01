@@ -7,7 +7,9 @@
  * a window or a channel publishes `monitor.status_changed`.
  */
 
-import { useRpc, useRpcMutation } from '@/api/hooks';
+import { useQueryClient } from '@tanstack/react-query';
+import { useEffect } from 'react';
+import { rpcQueryKey, useRpc, useRpcMutation } from '@/api/hooks';
 import type { DeviceRow } from '@/api/types/core';
 import type {
   Alert,
@@ -72,6 +74,23 @@ export function useChannels() {
     // given — and no channel has changed when that is over.
     invalidateOn: ['monitor.status_changed', 'vault.changed'],
   });
+}
+
+/**
+ * One alert by its id; null asks for nothing. An answer kept from an earlier
+ * look is asked for again on every opening: what happened to the alert while
+ * nobody had it open was not listened for, and "Firing" about one that
+ * somebody has taken since would be acted on.
+ */
+export function useAlert(id: string | null) {
+  const queryClient = useQueryClient();
+  const read = useRpc<Alert>('alerts.get', { id }, { enabled: id !== null, invalidateOn: ['alerts.changed'] });
+  useEffect(() => {
+    if (id === null) return;
+    // Not a second time when the first answer is still on its way.
+    void queryClient.invalidateQueries({ queryKey: rpcQueryKey('alerts.get', { id }), exact: true }, { cancelRefetch: false });
+  }, [queryClient, id]);
+  return read;
 }
 
 /**

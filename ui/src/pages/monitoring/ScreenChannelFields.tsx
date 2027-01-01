@@ -219,8 +219,13 @@ function rhythm(value: ScreenForm, floor: Severity): string {
   // The channel's floor keeps the rest away, whatever the repeats are for.
   const from = severityRank(value.repeat_min_severity) < severityRank(floor) ? value.repeat_min_severity : floor;
   const which = from === 'critical' ? 'A critical alert' : from === 'info' ? 'Every alert' : `An alert from ${severityLabel(from).toLowerCase()} up`;
-  if (max === 1) return `${which} rings once: one time in all leaves nothing to repeat.`;
-  return `${which} nobody acknowledges rings ${max} times over ${formatDuration((max - 1) * every * 1000)}, then falls silent; it stays on the strip.`;
+  // Repeats do not give a sound to what has none: nobody is to count on ten rings of nothing.
+  const reached = SEVERITIES.filter((severity) => severityRank(severity) <= severityRank(from));
+  const mute = reached.filter((severity) => value.sounds[severity] === 'none').map((severity) => severityLabel(severity));
+  if (mute.length === reached.length) return `${which} does not ring at all: its sound above is None.`;
+  const but = mute.length > 0 ? ` Without a sound, and so without a ring: ${mute.join(', ').toLowerCase()}.` : '';
+  if (max === 1) return `${which} rings once: one time in all leaves nothing to repeat.${but}`;
+  return `${which} nobody acknowledges rings ${max} times over ${formatDuration((max - 1) * every * 1000)}, then falls silent; it stays on the strip.${but}`;
 }
 
 // ------------------------------------------------- what leaves the window
@@ -323,10 +328,12 @@ function Quiet({ value, change, problem }: Part & { problem?: string }) {
   const { quiet } = value;
   const set = (patch: Partial<QuietHours>) => change({ quiet: { ...quiet, ...patch } });
   const overnight = quiet.from !== '' && quiet.to !== '' && quiet.to < quiet.from;
-  const noDay = quiet.days.length === 0;
-  // Marked where it is wrong, which is also where the focus goes after Save.
-  const timesWrong = (problem !== undefined && !noDay) || undefined;
-  const daysWrong = (problem !== undefined && noDay) || undefined;
+  // Marked where it is wrong, which is also where the focus goes after Save:
+  // the empty time, both where it is about the two together, or the days.
+  const oneEmpty = (quiet.from === '') !== (quiet.to === '');
+  const daysWrong =
+    (problem !== undefined && quiet.from !== quiet.to && !oneEmpty && quiet.days.length === 0) || undefined;
+  const timeWrong = (time: string) => (problem !== undefined && !daysWrong && !(oneEmpty && time !== '')) || undefined;
   return (
     <Group title="Quiet hours">
       <Checkbox checked={value.quiet_hours} onChange={(event) => change({ quiet_hours: event.target.checked })}>
@@ -340,7 +347,7 @@ function Quiet({ value, change, problem }: Part & { problem?: string }) {
                 aria-label="Quiet from"
                 aria-describedby={`${id}-help`}
                 type="time"
-                invalid={timesWrong}
+                invalid={timeWrong(quiet.from)}
                 value={quiet.from}
                 onChange={(event) => set({ from: event.target.value })}
               />
@@ -350,7 +357,7 @@ function Quiet({ value, change, problem }: Part & { problem?: string }) {
                 aria-label="Quiet to"
                 aria-describedby={`${id}-help`}
                 type="time"
-                invalid={timesWrong}
+                invalid={timeWrong(quiet.to)}
                 value={quiet.to}
                 onChange={(event) => set({ to: event.target.value })}
               />

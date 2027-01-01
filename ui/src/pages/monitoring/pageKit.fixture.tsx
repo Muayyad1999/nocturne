@@ -7,7 +7,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate, type NavigateFunction } from 'react-router';
 import { vi } from 'vitest';
 import { createQueryClient } from '@/api/queryClient';
 import { ConfirmHost } from '@/design/Dialog';
@@ -15,10 +15,12 @@ import { engine } from './engine.fixture';
 
 let root: Root | null = null;
 let address = '';
+let navigate: NavigateFunction | undefined;
 
 function Address() {
   const { pathname, search } = useLocation();
   address = pathname + search;
+  navigate = useNavigate();
   return null;
 }
 
@@ -54,6 +56,11 @@ export const page = {
   },
   /** Where the page is: path and query. */
   address: () => address,
+  /** Follows a link, as the strip's Open does. */
+  async go(to: string): Promise<void> {
+    act(() => void navigate?.(to));
+    await settle();
+  },
 };
 
 /** Lets what has been asked be answered, and what is refetched because of it. */

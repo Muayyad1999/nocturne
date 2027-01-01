@@ -59,6 +59,12 @@ it('one that is not kept any more is said to be gone', async () => {
   expect(button('Try again'), 'asking again finds the same').toBeUndefined();
 });
 
+it('an address that names no alert opens none', async () => {
+  await open('?alert=');
+  expect(dialog()).toBeUndefined();
+  expect(engine.asked('alerts.get')).toEqual([]);
+});
+
 it('one that could not be read can be asked for again', async () => {
   const answer = engine.answers['alerts.get'];
   engine.answers['alerts.get'] = new RpcError('internal', 'disk full');
@@ -86,6 +92,17 @@ it('an open alert follows what others do with it, and stays open when it leaves 
   await change('a1', { state: 'resolved', resolved_at: Date.now() });
   expect(words(dialog('The cooling has stopped'))).toContain('Resolved');
   expect(button('Resolve…'), 'nothing is left to do').toBeUndefined();
+});
+
+it('one that was looked at a moment ago is asked for again, for what happened to it since', async () => {
+  // Only what fires is listed, so the row goes when somebody takes the alert.
+  engine.answers['alerts.list'] = () => alerts.filter((alert) => alert.state === 'firing');
+  await open('?alert=a1');
+  await key('Escape');
+  await change('a1', { state: 'acknowledged', acked_at: Date.now(), ack_note: 'on my way' });
+  await page.go('/monitoring/alerts?alert=a1');
+  expect(words(dialog('The cooling has stopped'))).toContain('on my way');
+  expect(button('Acknowledge'), 'nobody takes it a second time').toBeUndefined();
 });
 
 it('a row that is opened puts its alert in the address, for a link to somebody else', async () => {
