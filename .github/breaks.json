@@ -1,0 +1,9 @@
+[
+ {
+  "name": "a closet on a floor that was not read waits for an answer",
+  "file": "crates/nocturne-cabling/src/read/others.rs",
+  "old": "            None => Above::Stopped,",
+  "new": "            None => Above::Open,",
+  "test": "cargo test -p nocturne-cabling --lib read::"
+ }
+]
