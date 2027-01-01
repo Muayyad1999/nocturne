@@ -108,9 +108,21 @@ export async function typeAt(rpc: Rpc, deviceId: string, commands: string[]): Pr
     rows: 30,
     log: false,
   });
-  for (const command of ['', 'enable', ...commands]) {
+  const screen = async () => {
+    const { scrollback } = await rpc<{ scrollback: string }>('terminal.attach', { session_id: session.id });
+    return Buffer.from(scrollback, 'base64').toString();
+  };
+  /** Waits for the next prompt. A message of the device's own may follow it. */
+  const answered = async (before: string) => {
+    await expect
+      .poll(async () => /\n\S+[>#] ?(\r?\n|$)/.test((await screen()).slice(before.length)))
+      .toBe(true);
+    return screen();
+  };
+  let shown = await answered('');
+  for (const command of ['enable', ...commands]) {
     await rpc('terminal.input', { session_id: session.id, data: `${command}\r` });
-    await new Promise((done) => setTimeout(done, 250));
+    shown = await answered(shown);
   }
   await rpc('terminal.close', { session_id: session.id });
 }

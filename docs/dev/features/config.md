@@ -54,7 +54,8 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
   none for a startup-config and nothing to save with (RouterOS, and platforms
   that commit) keeps what is entered by itself: for those the question does not
   arise, `saves_itself` counts them, `config.devices` marks them, and no screen
-  speaks of unsaved lines or of a startup-config there. The lines themselves: `config.diff {device_id, unsaved: true}`.
+  speaks of unsaved lines or of a startup-config there. The lines themselves:
+  `config.diff {device_id, unsaved: true}`.
 * Setting `config`: `{keep_versions: 200, backup_startup: true,
   backup_on_change_event: true, concurrency: 6}`. Retention prunes the oldest
   versions per device and kind beyond `keep_versions` but never the newest, and never
@@ -230,9 +231,10 @@ Events: `compliance.finished {run_id, summary}`.
 Backups against fake devices (first backup, unchanged second, changed third →
 event + audit + diff; startup vs running → `config.unsaved`; a device that
 fails; a monitor-only device skipped; a device type whose own read is not a
-read, a radio survey among them; cancellation mid-job; concurrency bound); the history (numbers, dates, lines added and removed, the copy a change
-saved, unsaved lines and the devices that have none, pins and their reasons, deletion, what stays and what is
-said of what is gone);
+read, a radio survey among them; cancellation mid-job; concurrency bound); the
+history (numbers, dates, lines added and removed, the copy a change saved,
+unsaved lines and the devices that have none, pins and their reasons, deletion,
+what stays and what is said of what is gone);
 retention incl. pinned versions; search (plain, regex, section path, context
 lines, redaction of secrets in results, invalid regex); diff sections; compare,
 with and without the devices' own names; export/refusal; every `Check` variant
