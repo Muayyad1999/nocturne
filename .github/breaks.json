@@ -1,0 +1,86 @@
+[
+ {
+  "name": "the card's row of buttons goes with its buttons",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "<div className={styles.actions}>\n        {waiting && (",
+  "new": "<div className={styles.actions} hidden={!mutable && !muted} ref={(el) => void (!mutable && !muted && el?.remove())}>\n        {waiting && (",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "Saved of the channels stands beside no choice",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "data-show={saved === 'listen' || undefined}",
+  "new": "data-show={saved === 'volume' || undefined}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the desktop obeys a list of channels kept from a browser",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "if (desktop || listen === 'all') return channels;",
+  "new": "if (listen === 'all') return channels;",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "channels are in the engine's order",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "    .sort((a, b) => compareNatural(a.name, b.name));",
+  "new": "    .slice();",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the test line goes to the voice without its language",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "    line.lang = voice.lang;\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a mute's end is told while it is over",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "return until !== null && left > 0 && left <= LONGEST_MUTE_MS",
+  "new": "return until !== null && left <= LONGEST_MUTE_MS",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the key that tries the storage is left in it",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "    localStorage.removeItem(key);\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "a list that could not be read again hides the card",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "{channels ? <Now now={now} desktop={desktop} />",
+  "new": "{channels && !query.isError ? <Now now={now} desktop={desktop} />",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "an own sound starts with every severity",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "own?.severities ?? OWN_SOUND_FOR",
+  "new": "own?.severities ?? SEVERITIES",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the engine being away is not said",
+  "file": "ui/src/pages/settings/Screen.tsx",
+  "old": "connection.state === 'offline'",
+  "new": "connection.state === 'connecting'",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "the whole section needs no monitoring",
+  "file": "ui/src/pages/settings/sections.ts",
+  "old": "requires: ['notify.channels.list'],",
+  "new": "requires: [],",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ },
+ {
+  "name": "Saved of a row is silent for a screen reader",
+  "file": "ui/src/pages/settings/parts.tsx",
+  "old": "data-show={saved || undefined} aria-live=\"polite\"",
+  "new": "data-show={saved || undefined}",
+  "test": "pnpm --dir ui exec vitest run src/pages/settings/Screen.test.tsx"
+ }
+]
