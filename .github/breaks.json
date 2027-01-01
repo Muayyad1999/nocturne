@@ -1,0 +1,135 @@
+[
+ {
+  "name": "the table of NX-OS communities is not known",
+  "file": "crates/nocturne-ai/src/redact/shown.rs",
+  "old": "(?P<group>Community)[ \\t]+(?P<group_to>Group / Access)",
+  "new": "(?P<group>Communities)[ \\t]+(?P<group_to>Group / Access)",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a table of keys never ends",
+  "file": "crates/nocturne-ai/src/redact/shown.rs",
+  "old": "        if PROMPT.is_match(row) {\n            return;\n        }\n",
+  "new": "",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the group of a community is shown",
+  "file": "crates/nocturne-ai/src/redact/shown.rs",
+  "old": "if group.as_str() == name.as_str() || name.as_str().contains(\"<secret:\")",
+  "new": "if name.as_str().contains(\"<secret:\")",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the last line of a key at the end of a page is shown",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "let last = LAST_LINE.is_match(line)\n",
+  "new": "let last = false && LAST_LINE.is_match(line)\n",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the quick look does not know a key by its markers",
+  "file": "crates/nocturne-ai/src/redact/spans.rs",
+  "old": "        || blocks::may_be_in(text)\n",
+  "new": "",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus && cargo test -p nocturne-logs --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "a password that is a word of the syntax is shown behind its type",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "if sure != Line && TYPED.is_match(before)",
+  "new": "if false && sure != Line && TYPED.is_match(before)",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "who is called shared has his password shown",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": " && !SET_FOR.is_match(before)",
+  "new": "",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the extended community of a route is a secret",
+  "file": "crates/nocturne-ai/src/redact/rules.rs",
+  "old": "            \"extended community\",\n",
+  "new": "",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a line full of beginnings is read to its end each time",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "const NEAR: usize = 4_000;",
+  "new": "const NEAR: usize = 400_000_000;",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "a printed value cut off in its second line shows that line",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "        if at > end {\n            push(text, value..at, found);",
+  "new": "        if at > end && at < text.len() {\n            push(text, value..end, found);",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the value of a container setting is not asked for its name",
+  "file": "crates/nocturne-ai/src/redact/printed.rs",
+  "old": "let settings = has(\"KEY\") && has(\"VALUE\");",
+  "new": "let settings = false;",
+  "test": "timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the lines a secret took are not given back",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "owed += value.matches('\\n').count();",
+  "new": "owed += value.matches('\\n').count() / 2;",
+  "test": "cargo test -p nocturne-terminal --lib -- redact text:: guard:: checks:: && cargo test -p nocturne-lab --lib -- redact text:: guard:: checks:: && timeout 900 cargo test -p nocturne-ai --test secrets_corpus"
+ },
+ {
+  "name": "the name of a field is not read",
+  "file": "crates/nocturne-ai/src/redact.rs",
+  "old": "|| !SECRET_FIELD.is_match(name)",
+  "new": "|| !SECRET_FIELD.is_match(name) || name.len() > 0",
+  "test": "cargo test -p nocturne-assistant --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "evidence does not hand on the name of a field",
+  "file": "crates/nocturne-ops/src/redact.rs",
+  "old": "(key.clone(), self.field(key, item))",
+  "new": "(key.clone(), self.json(item))",
+  "test": "cargo test -p nocturne-ops --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "a value found in a later row stays in an earlier one",
+  "file": "crates/nocturne-assistant/src/redact.rs",
+  "old": "map_strings(&by_rule, None, &|_, text| self.hide(text, &values))",
+  "new": "{ let _ = values; by_rule }",
+  "test": "cargo test -p nocturne-assistant --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "what was taken for a prompt is not read again",
+  "file": "crates/nocturne-terminal/src/text.rs",
+  "old": "    let whole = redactor.redact_line_for_line(&whole);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-terminal --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "a refused line out of a key is shown empty instead of hidden",
+  "file": "crates/nocturne-lab/src/redact.rs",
+  "old": "swallowed if swallowed.trim().is_empty() && !line.trim().is_empty() => {\n                            HIDDEN.to_string()",
+  "new": "swallowed if swallowed.trim().is_empty() && !line.trim().is_empty() => {\n                            line.to_string()",
+  "test": "cargo test -p nocturne-lab --lib -- redact text:: guard:: checks::"
+ },
+ {
+  "name": "a line that was taken out and is still saved is shown as it stands",
+  "file": "crates/nocturne-insights/src/checks/config.rs",
+  "old": "        hidden.extend(hidden_lines(&redactor, &startup.text));\n",
+  "new": "        hidden.extend([] as [(String, String); 0]);\n",
+  "test": "cargo test -p nocturne-insights --lib"
+ },
+ {
+  "name": "a configuration is read without the patterns of its type",
+  "file": "crates/nocturne-config/src/redact.rs",
+  "old": "Redactor::with_rules(&patterns).unwrap_or_default()",
+  "new": "Redactor::new()",
+  "test": "cargo test -p nocturne-config --lib --test redaction"
+ }
+]
