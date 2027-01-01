@@ -359,6 +359,38 @@ describe('a revert that was left armed', () => {
     expect(leftovers([old], detail, 1)).toEqual([old]);
   });
 
+  const armed = (device_id: string, restores: LedgerGuard['restores'] = []): LedgerGuard[] => [
+    { ...entry, device_id, mac: null, restores },
+  ];
+  const home = channel(5765);
+
+  it('stops every other request of the link, whichever of the two radios has it', () => {
+    for (const [device, name] of [['d1', 'HILL-1'], ['d2', 'HILL-2']] as const) {
+      const why = `A revert that was left armed on ${name} may still run. Nothing else is planned for this link until it is gone.`;
+      const ledger = armed(device);
+      expect([
+        whyNoSurvey(ready(), 0, NAMES, ledger),
+        whyNoDrill(ready(), 1, NAMES, ledger),
+        whyNoPrepare(ready(), NAMES, ledger),
+        whyNoMove(ready(), NAMES, ledger),
+      ]).toEqual([why, why, why, why]);
+    }
+    expect(whyNoMove(ready(), NAMES, armed('d-elsewhere'))).toBeNull();
+  });
+
+  it('lets the link go home ahead of one on the slave that cannot undo that, and nowhere else', () => {
+    for (const harmless of [armed('d2'), armed('d2', [{ property: 'scan-list', value: 'default,5745,5765' }])]) {
+      expect(whyNoMove(ready(), NAMES, harmless, home)).toBeNull();
+      expect(whyNotThere(ready(), NAMES, home, home, harmless)).toBeNull();
+      expect(moveCautions(ready(), NAMES, home, home, harmless).join()).toContain('This move goes ahead of it');
+      expect(whyNotThere(ready(), NAMES, channel(5795), home, harmless)).toContain('Only a move back to 5775/40 can go ahead of it.');
+    }
+    // On the master, or putting back a list without that channel, it stops this too.
+    expect(whyNoMove(ready(), NAMES, armed('d1'), home)).toContain('left armed on HILL-1');
+    expect(whyNoMove(ready(), NAMES, armed('d2', [{ property: 'scan-list', value: '5745,57650' }]), home)).toContain('left armed on HILL-2');
+    expect(moveCautions(ready(), NAMES, home, home, [])).toEqual([]);
+  });
+
   it('is none once it was seen gone, nor while a change of the link still needs it', () => {
     expect(leftovers([{ ...entry, open: false }], detail, 1)).toEqual([]);
     expect(leftovers([entry], { ...detail, link: { ...detail.link, state: 'executing' } }, 1)).toEqual([]);

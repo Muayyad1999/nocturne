@@ -278,6 +278,10 @@ describe('the recommendation', () => {
     );
   });
 
+  it('does not turn a proposal into staying where the channel it proposes is missing', () => {
+    expect(recommendation(changed({ best: null, gain: null })).sentence).toBe('A better channel was found, and the evaluation does not say which.');
+  });
+
   it('says what the link must carry, or that nobody knows', () => {
     expect(needText(PROPOSAL)).toMatch(/^120\sMb\/s from the master and 18\sMb\/s from the slave, taken from its own traffic\.$/);
     const { need } = PROPOSAL;

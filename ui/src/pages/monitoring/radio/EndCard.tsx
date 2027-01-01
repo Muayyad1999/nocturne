@@ -61,7 +61,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           {
             label: 'Survey this end…',
             icon: RadioTower,
-            why: whyNoSurvey(detail, side, names),
+            why: whyNoSurvey(detail, side, names, ledger),
             onClick: () => onAsk({ kind: 'survey', side }),
           },
         ]
@@ -71,7 +71,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           {
             label: 'Test the revert…',
             icon: ShieldCheck,
-            why: whyNoDrill(detail, side, names),
+            why: whyNoDrill(detail, side, names, ledger),
             onClick: () => onAsk({ kind: 'drill', side }),
           },
         ]
@@ -81,7 +81,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
           {
             label: 'Add to the slave’s list…',
             icon: ListPlus,
-            why: whyNoPrepare(detail, names),
+            why: whyNoPrepare(detail, names, ledger),
             onClick: () => onAsk({ kind: 'prepare' }),
           },
         ]
@@ -177,7 +177,7 @@ export function EndCard({ detail, side, names, ledger, onAsk }: EndCardProps) {
             <Icon icon={TriangleAlert} size={14} className={styles.noticeIcon} />
             <span className={styles.why}>
               A revert that a change armed <TimeAgo at={entry.armed_at} /> has not been seen gone. It may still run, and
-              no other change of this radio is planned until it is gone.
+              nothing else is planned for this link until it is gone.
             </span>
             {canRemove && end.device_id && (
               <Button size="sm" icon={Eraser} onClick={() => onAsk({ kind: 'remove', side, entry })}>

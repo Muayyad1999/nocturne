@@ -5,6 +5,7 @@
  * leave out.
  */
 
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job } from '@/api/types/core';
 import type { ChartMark } from '@/design/TimeSeriesChart';
@@ -168,6 +169,16 @@ describe('the recommendation', () => {
     expect(said()).toContain('Assumed, because nobody measured itOccupancy at the master.The slave end is no better than now.');
     expect(said()).toContain('5795/40: not a radar channel.');
     expect(said()).toContain('Nocturne does not change this link by itself: every change is a plan you approve in Changes.');
+  });
+
+  it('is not taken for one of the present channel when the link has moved since', async () => {
+    const { detail } = world.find('rl-tower');
+    await open();
+    expect(said()).not.toContain('This was worked out while');
+    unmount();
+    Object.assign(detail.ends[0].radio ?? {}, { frequency_mhz: 5500, configured_frequency: '5500' });
+    await open();
+    expect(said()).toContain('This was worked out while the link was on 5755/40. It is on 5510/40 now, so none of it is about the present channel.');
   });
 
   it('is not the last good one when the latest evaluation failed', async () => {
@@ -428,6 +439,40 @@ describe('the evidence', () => {
     const readout = document.querySelector('[data-testid="week-readout"]')?.textContent ?? '';
     expect(readout).toMatch(/TOWER-A: \d+ of 168 hours read on this channel, .*7 with nothing recorded\./);
     expect(readout).toMatch(/TOWER-B: \d+ of 168 hours read on this channel, .*33 with nothing recorded\./);
+  });
+
+  it('does not mark an hour as surveyed in which a survey failed, and tells that it did', async () => {
+    const stored = world.find('rl-tower');
+    const failed = { ok: false, error: 'no answer', started_at: NOW - 3_600_000 };
+    stored.surveys = [survey('sv-f', 'rl-tower', failed)];
+    await open();
+    const marked = () => document.querySelectorAll('[data-hour][data-survey]').length;
+    expect(marked()).toBe(0);
+    const hour = document.querySelector('[data-hour="166"]');
+    await act(async () => hour?.dispatchEvent(new PointerEvent('pointermove', { bubbles: true })) as never);
+    const readout = () => document.querySelector('[data-testid="week-readout"]')?.textContent ?? '';
+    expect(readout()).toContain('a survey failed at 19:17');
+    expect(readout()).not.toContain('surveyed at');
+
+    // Tried again within the hour, and it worked: that is what the hour is marked for.
+    unmount();
+    stored.surveys = [survey('sv-g', 'rl-tower', { started_at: NOW - 3_500_000 }), survey('sv-f', 'rl-tower', failed)];
+    await open();
+    expect(marked()).toBe(1);
+  });
+
+  it('keeps the week it had when it could not be read again, and says how old it is', async () => {
+    await open();
+    world.overrides['metrics.query_many'] = () => {
+      throw new Refusal('internal', 'the store is busy');
+    };
+    emit('monitor.radio.updated', { device_id: 'd-tower-a' });
+    await later(10_000);
+    expect(text(panel('Evidence'))).toMatch(/Which hours were read could not be read again \(the store is busy\)\. What is shown is from /);
+    expect(document.querySelector('[data-testid="week-readout"]')?.textContent).toContain('of 168 hours read on this channel');
+    delete world.overrides['metrics.query_many'];
+    await press('Try again', panel('Evidence'));
+    expect(text(panel('Evidence'))).not.toContain('Which hours were read');
   });
 
   it('lists the surveys with their hours, what they measured and what they covered; a failed one has its reason', async () => {

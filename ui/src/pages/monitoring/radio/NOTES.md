@@ -52,6 +52,10 @@ loses the button or the panel and says so; it is never asked for what
 * **A disabled button has its reason beside it, in sight.** It takes no focus,
   so a tooltip would never reach the keyboard. Neighbours one thing stops
   share the sentence.
+* **A revert that may still be armed stops the whole link.** On either radio,
+  for every plan of a link is about both. What goes ahead of it is its removal,
+  and a move home while the revert is on the slave and would put back a list
+  with that channel in it, or nothing (`goesAheadHome` in `can.ts`).
 * **No button where nobody here can press it.** On a link whose master
   Nocturne cannot write, a recommendation is for whoever can: it is said, and
   there is no move to ask for.
@@ -97,7 +101,9 @@ loses the button or the panel and says so; it is never asked for what
   are no end of a link, devices whose read failed, waits or never ran.
 * **A mark is on the plot and in words**: `TimeSeriesChart` took `marks` for
   this. They are drawn on the canvas, told in the chart's description, named
-  in the tooltip and have a column in its table.
+  in the tooltip and have a column in its table. A sample stands for the time
+  up to the next one, so a move after the newest sample is at the edge of the
+  plot, and not missing until the next read.
 
 ## What only the real feature can confirm
 

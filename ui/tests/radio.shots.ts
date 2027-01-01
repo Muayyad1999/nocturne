@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, type Page } from '@playwright/test';
 import { openApp, settle, type Theme } from './support/app';
+import type { LedgerGuard } from '../src/api/types/core';
 import { channel, evaluation, ladder, link, manyLinks, NOW, proof, RadioWorld, Refusal, SEEN_WITH_MORE, unprepared } from './support/radio';
 
 test.describe.configure({ timeout: 240_000 });
@@ -101,7 +102,7 @@ test('the other links', async ({ page }) => {
 
 test('the questions behind the buttons', async ({ page }) => {
   const world = new RadioWorld();
-  world.ledger = [
+  const leftover: LedgerGuard[] = [
     { device_id: 'd-tower-b', mac: '48:8f:5a:00:00:02', name: 'nocturne-guard-7f3a', change_id: 'ch-70', restores: [{ property: 'scan-list', value: 'default,5745' }], armed_at: NOW - 26 * 3_600_000, due_at: NOW - 26 * 3_600_000 + 180_000, open: true },
   ];
   // One end more is ready for everything: the reasons of the tower link are on its own pictures.
@@ -132,7 +133,10 @@ test('the questions behind the buttons', async ({ page }) => {
     ['rl-ready', 'Move to another channel…', 'move'],
     ['rl-tower', 'Settings…', 'settings'],
   ] as const) {
+    // It stops every other request of its link, so it is there for its own question only.
+    world.ledger = name === 'remove' ? leftover : [];
     await open(id);
+    if (name === 'remove') await shoot(page, 'light', 'link-leftover', 1800);
     await page.getByRole('button', { name: button }).first().click();
     await shoot(page, 'light', `ask-${name}`);
   }

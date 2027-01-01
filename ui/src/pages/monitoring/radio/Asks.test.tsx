@@ -226,6 +226,23 @@ describe('a leftover revert', () => {
     expect(world.asked('radio.guard.remove.propose')).toEqual([{ device_id: 'd-tower-b', name: 'nocturne-guard-7' }]);
   });
 
+  it('stops what the plan would be refused for, with the reason in sight, and leaves the way home open', async () => {
+    world.ledger = [{ ...entry, restores: [{ property: 'scan-list', value: '5745,5765' }] }];
+    Object.assign(detail.ends[1].radio ?? {}, { scan_numbers: '5745,5785' });
+    await open();
+    const why = 'A revert that was left armed on TOWER-B may still run. Nothing else is planned for this link until it is gone.';
+    for (const button of [control('Survey this end…', at('Master')), control('Test the revert…', at('Slave')), control('Move to 5795/40…')] as HTMLButtonElement[]) {
+      expect(button.disabled).toBe(true);
+      expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toContain(why);
+    }
+    await press('Move to another channel…');
+    await fill('Control frequency, in MHz', '5785');
+    expect(plan().disabled).toBe(true);
+    await press('5765 (left last)');
+    expect(text(dialog())).toContain('This move goes ahead of it');
+    expect(plan().disabled).toBe(false);
+  });
+
   it('is removed from the device that is there now, when the one that armed it was deleted and added anew', async () => {
     world.ledger = [{ ...entry, device_id: 'd-of-before' }];
     await open();

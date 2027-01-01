@@ -47,6 +47,7 @@ export interface AskProps {
   names: Names;
   surveys: readonly Survey[] | undefined;
   moves: readonly Move[] | undefined;
+  ledger: readonly LedgerGuard[] | undefined;
   onClose: () => void;
 }
 
@@ -265,7 +266,7 @@ function PrepareAsk({ add, detail, names, onClose }: Common & { add?: readonly n
 
 // -------------------------------------------------------------------- a move
 
-function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel | null }) {
+function MoveAsk({ to, detail, names, moves, ledger, onClose }: Common & { to: Channel | null }) {
   const ask = useAsk<RetuneProposeParams>('radio.retune.propose');
   const [text, setText] = useState('');
   const present = channelOf(detail.ends[0].radio);
@@ -279,7 +280,7 @@ function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel |
       ? text.trim()
         ? 'A frequency in whole MHz, such as 5785.'
         : null
-      : whyNotThere(detail, names, chosen, home);
+      : whyNotThere(detail, names, chosen, home, ledger);
 
   const walked = listOf(detail.ends[1].radio)?.numbers ?? [];
   // A return needs nothing of the slave's list, so the list need not have it, and is not said to.
@@ -351,7 +352,7 @@ function MoveAsk({ to, detail, names, moves, onClose }: Common & { to: Channel |
         master returns to {present ? channelText(present) : 'the present channel'} by itself. The plan says how long
         that can take.
       </p>
-      <Cautions items={moveCautions(detail, names, chosen, home)} />
+      <Cautions items={moveCautions(detail, names, chosen, home, ledger)} />
       {to !== null && old && sameChannel(to, evaluation.best) && (
         <p className={styles.quiet}>
           The recommendation is from {formatDateTime(evaluation.at)}. It is worked out again before the plan is made.
@@ -393,7 +394,7 @@ function RemoveAsk({ side, entry, detail, names, onClose }: Common & { side: Sid
       </p>
       <p className={styles.text}>
         <strong>Removing it cannot be undone.</strong> It is one line, sent as soon as you approve the plan. Until it is
-        gone, no other change of this radio is planned.
+        gone, nothing else is planned for this link.
       </p>
     </AskDialog>
   );

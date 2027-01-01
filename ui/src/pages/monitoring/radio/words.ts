@@ -480,6 +480,9 @@ export function recommendation(evaluation: Evaluation, control: LinkControl = 'b
       grounds,
     };
   }
+  if (decision === 'proposal') {
+    return { tone: 'idle', sentence: 'A better channel was found, and the evaluation does not say which.', grounds };
+  }
   if (decision === 'held') {
     return { tone: 'warn', sentence: `Nothing is recommended while this link is held on ${here}.`, grounds };
   }

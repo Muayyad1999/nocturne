@@ -131,6 +131,18 @@ describe('a marked moment', () => {
     expect([...document.querySelectorAll('th')].map((head) => head.textContent)).not.toContain('Marked');
   });
 
+  it('after the last sample is at the edge, for as long as that sample stands for', async () => {
+    // Samples every thirty minutes: the newest move is not missing for as long as that.
+    const late = { at: T0 + HOUR + 20 * MINUTE, label: 'to 5500/40' };
+    await render({ marks: [late] });
+    expect(drawn()).toContain('to 5500/40');
+    expect(told()).toContain(`Marked at ${formatDateTime(late.at, { utc: true })}: to 5500/40.`);
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Show as table"]')?.click());
+    const cells = [...document.querySelectorAll('tbody tr[data-row]')].map((row) => row.querySelectorAll('td')[1]?.textContent);
+    // Newest first.
+    expect(cells).toEqual(['to 5500/40', '', '']);
+  });
+
   it('that comes while the chart is open is drawn without new samples', async () => {
     await render({ marks: [mark] });
     await render({ marks: [mark, { at: T0 + 50 * MINUTE, label: 'to 5755/40' }] });

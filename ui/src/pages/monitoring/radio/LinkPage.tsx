@@ -265,6 +265,7 @@ function LinkView({
           detail={detail}
           names={names}
           moves={moves.rows}
+          ledger={ledger.data}
           settings={settings.data}
           onAsk={setAsked}
         />
@@ -281,6 +282,7 @@ function LinkView({
           names={names}
           surveys={surveys.data?.rows}
           moves={moves.rows}
+          ledger={ledger.data}
           onClose={() => setAsked(null)}
         />
       )}

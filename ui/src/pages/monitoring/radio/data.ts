@@ -149,7 +149,8 @@ export function useRadioLinks(filters: RadioLinksParams): AllLinks {
     refetchInterval: 30_000,
   });
   const cursor = first.data?.next_cursor ?? null;
-  const rest = useQuery<{ rows: LinkSummary[]; cut: boolean }, RpcError>({
+  const question = JSON.stringify(params);
+  const rest = useQuery<{ question: string; rows: LinkSummary[]; cut: boolean }, RpcError>({
     // Read again whenever the first page was: its rows and these are one list.
     queryKey: ['radio.links', 'after', params, cursor, first.dataUpdatedAt],
     enabled: cursor !== null,
@@ -163,13 +164,15 @@ export function useRadioLinks(filters: RadioLinksParams): AllLinks {
         rows.push(...page.rows);
         next = page.next_cursor ?? null;
       }
-      return { rows, cut: Boolean(next) };
+      return { question, rows, cut: Boolean(next) };
     },
   });
   useRefetchOn(LINK_EVENTS, anyEvent, first.refetch);
 
   const head = first.data?.rows;
-  const tail = cursor === null ? undefined : rest.data?.rows;
+  // What was kept may be the answer to another filter, and these rows would not pass this one.
+  const after = rest.data?.question === question ? rest.data : undefined;
+  const tail = cursor === null ? undefined : after?.rows;
   const rows = useMemo(() => {
     // A link that moved from one page to the next between two reads is one link.
     const seen = new Set<string>();
@@ -179,8 +182,8 @@ export function useRadioLinks(filters: RadioLinksParams): AllLinks {
   let missing: AllLinks['missing'] = null;
   if (cursor !== null) {
     if (rest.isError) missing = 'not_read';
-    else if (rest.data === undefined) missing = 'being_read';
-    else if (rest.data.cut) missing = 'too_many';
+    else if (after === undefined) missing = 'being_read';
+    else if (after.cut) missing = 'too_many';
   }
 
   return {

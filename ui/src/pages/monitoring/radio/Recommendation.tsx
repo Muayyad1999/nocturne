@@ -9,7 +9,7 @@
 
 import { ArrowRightLeft, ListPlus, Radio, RefreshCw, Shuffle } from 'lucide-react';
 import { useHasMethod, useRpcMutation } from '@/api/hooks';
-import type { Evaluation, LinkControl, LinkDetail, Move, RadioSettings } from '@/api/types/radio';
+import type { Channel, Evaluation, LedgerGuard, LinkControl, LinkDetail, Move, RadioSettings } from '@/api/types/radio';
 import { Button } from '@/design/Button';
 import { EmptyState } from '@/design/EmptyState';
 import { Panel } from '@/design/Panel';
@@ -22,6 +22,7 @@ import { AskButtons, type AskEntry } from './parts';
 import styles from './Radio.module.css';
 import {
   airText,
+  channelOf,
   channelText,
   heldRow,
   HOURS,
@@ -52,11 +53,12 @@ export interface RecommendationProps {
   detail: LinkDetail;
   names: Names;
   moves: readonly Move[] | undefined;
+  ledger: readonly LedgerGuard[] | undefined;
   settings: RadioSettings | undefined;
   onAsk: (asked: Asked) => void;
 }
 
-export function RecommendationPanel({ detail, names, moves, settings, onAsk }: RecommendationProps) {
+export function RecommendationPanel({ detail, names, moves, ledger, settings, onAsk }: RecommendationProps) {
   const canEvaluate = useHasMethod('radio.evaluate') === true;
   const evaluate = useRpcMutation<Evaluation, { link_id: string }>('radio.evaluate', {
     invalidates: ['radio.'],
@@ -83,11 +85,11 @@ export function RecommendationPanel({ detail, names, moves, settings, onAsk }: R
     >
       <div className={styles.stack}>
         {evaluation ? (
-          <Verdict evaluation={evaluation} names={names} control={link.control} />
+          <Verdict evaluation={evaluation} names={names} control={link.control} now={channelOf(detail.ends[0].radio)} />
         ) : (
           <NoEvaluation evaluated={link.policy.evaluate} canEvaluate={canEvaluate} settings={settings} />
         )}
-        <Requests detail={detail} names={names} moves={moves} onAsk={onAsk} />
+        <Requests detail={detail} names={names} moves={moves} ledger={ledger} onAsk={onAsk} />
         <p className={styles.quiet}>{BY_ITSELF}</p>
       </div>
     </Panel>
@@ -118,10 +120,22 @@ function NoEvaluation({
   return <EmptyState size="compact" icon={Radio} title={title ?? ''} description={description} />;
 }
 
-function Verdict({ evaluation, names, control }: { evaluation: Evaluation; names: Names; control: LinkControl }) {
+function Verdict({
+  evaluation,
+  names,
+  control,
+  now,
+}: {
+  evaluation: Evaluation;
+  names: Names;
+  control: LinkControl;
+  /** The channel the link is on, as last read. */
+  now: Channel | null;
+}) {
   const said = recommendation(evaluation, control);
   const { basis, held_by, findings } = evaluation;
   const radar = radarFacts(evaluation);
+  const was = evaluation.ok ? evaluation.current?.channel : undefined;
 
   return (
     <>
@@ -134,6 +148,15 @@ function Verdict({ evaluation, names, control }: { evaluation: Evaluation; names
         {/* Every evaluation of this version says why it came out as it did. */}
         {evaluation.ok && evaluation.why == null && ' by an earlier version of Nocturne, which recorded less of it'}.
       </p>
+      {was && now && !sameChannel(was, now) && (
+        // An evaluation is made once a day, and a link can move in between.
+        <p className={styles.text}>
+          <strong>
+            This was worked out while the link was on {channelText(was)}. It is on {channelText(now)} now
+          </strong>
+          , so none of it is about the present channel.
+        </p>
+      )}
       {said.grounds.map((ground) => (
         <p key={ground} className={styles.text}>
           {airText(ground)}
@@ -229,6 +252,7 @@ function Requests({
   detail,
   names,
   moves,
+  ledger,
   onAsk,
 }: Omit<RecommendationProps, 'settings'>) {
   const { evaluation, link } = detail;
@@ -237,8 +261,9 @@ function Requests({
   if (!canMove && !canPrepare) return null;
 
   const best = evaluation?.ok && evaluation.decision === 'proposal' ? evaluation.best : null;
-  const never = whyNoMove(detail, names);
-  const there = best ? (never ?? whyNotThere(detail, names, best, homeOf(moves))) : null;
+  const home = homeOf(moves);
+  const never = whyNoMove(detail, names, ledger, home);
+  const there = best ? (never ?? whyNotThere(detail, names, best, home, ledger)) : null;
   const missing = toPrepare(detail);
 
   const steps: AskEntry[] = [
@@ -247,7 +272,7 @@ function Requests({
           {
             label: `Add ${megahertz(missing.control_mhz)} to the slave’s list…`,
             icon: ListPlus,
-            why: whyNoPrepare(detail, names),
+            why: whyNoPrepare(detail, names, ledger),
             onClick: () => onAsk({ kind: 'prepare', add: [missing.control_mhz] }),
           },
         ]

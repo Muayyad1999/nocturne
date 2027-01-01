@@ -77,7 +77,11 @@ export interface ChartExportMenu {
 
 /** A moment something happened, on the chart's time axis: a move, a change. */
 export interface ChartMark {
-  /** Milliseconds since the epoch. One outside the plotted times is not drawn. */
+  /**
+   * Milliseconds since the epoch. One outside the plotted times is not drawn.
+   * A sample stands for the time up to the next one, the last of them too:
+   * what happened in that time stands at the edge of the plot.
+   */
   at: number;
   /** What happened, short: it is written at the top of the line, and in the tooltip. */
   label: string;
@@ -191,6 +195,20 @@ const MARK_ROOM = 24;
 const MAX_MARKS_TOLD = 5;
 
 /**
+ * The marks that fall in the time the samples stand for. The last sample has
+ * no next one to end its time, so it gets as much as the one before it had:
+ * otherwise the newest mark, which a person is most likely to be looking for,
+ * would be missing until another sample came.
+ */
+function within(marks: readonly ChartMark[], timestamps: ArrayLike<number>): ChartMark[] {
+  const first = timestamps[0];
+  const last = timestamps[timestamps.length - 1];
+  if (first === undefined || last === undefined) return [];
+  const spacing = last - (timestamps[timestamps.length - 2] ?? last);
+  return marks.filter((mark) => mark.at >= first && mark.at <= last + spacing);
+}
+
+/**
  * A dashed line at each mark that falls inside the plot, with its label above
  * the plot. A label that would run into the one before it is left out: the
  * line stays, and the tooltip has the words.
@@ -210,8 +228,10 @@ function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): voi
   // The axes were drawn just before, and leave their own alignment behind.
   ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
-  for (const mark of [...marks].sort((a, b) => a.at - b.at)) {
-    const x = plot.valToPos(mark.at, 'x', true);
+  const times = plot.data[0];
+  const last = times[times.length - 1] ?? 0;
+  for (const mark of within(marks, times).sort((a, b) => a.at - b.at)) {
+    const x = plot.valToPos(Math.min(mark.at, last), 'x', true);
     if (!(x >= left && x <= left + width)) continue;
     ctx.beginPath();
     ctx.moveTo(x, top);
@@ -227,10 +247,15 @@ function drawMarks(plot: uPlot, marks: readonly ChartMark[], color: string): voi
   ctx.restore();
 }
 
-/** The marks between the sample before `index` and the one at it: what the tooltip there names. */
+/**
+ * The marks between the sample before `index` and the one at it: what the
+ * tooltip there names. At the last one also those after it: of `marks`, which
+ * are within the plot, no other sample is left to name them.
+ */
 function marksAt(marks: readonly ChartMark[], timestamps: readonly number[], index: number): ChartMark[] {
-  const until = timestamps[index];
-  if (until === undefined) return [];
+  const at = timestamps[index];
+  if (at === undefined) return [];
+  const until = index === timestamps.length - 1 ? Number.POSITIVE_INFINITY : at;
   const since = index === 0 ? Number.NEGATIVE_INFINITY : (timestamps[index - 1] ?? Number.NEGATIVE_INFINITY);
   return marks.filter((mark) => mark.at > since && mark.at <= until);
 }
@@ -314,9 +339,7 @@ export function TimeSeriesChart({
   const directLabels = series.length >= 2 && series.length <= MAX_DIRECT_LABELS;
   const firstTime = timestamps[0];
   const lastTime = timestamps.at(-1);
-  const plottedMarks = (marks ?? []).filter(
-    (mark) => firstTime !== undefined && lastTime !== undefined && mark.at >= firstTime && mark.at <= lastTime,
-  );
+  const plottedMarks = within(marks ?? [], timestamps);
   const marked = plottedMarks.length > 0;
   // What the plot is built from. When this changes the plot is rebuilt;
   // when only the data changes it is updated in place.

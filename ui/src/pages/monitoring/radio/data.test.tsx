@@ -7,6 +7,7 @@
  * and one that ignored them would show the evening before.
  */
 
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LinkSummary } from '@/api/types/radio';
 import { link, manyLinks, NOW, Refusal, type RadioWorld } from '../../../../tests/support/radio';
@@ -147,6 +148,35 @@ describe('a list of links that follows the backend', () => {
     await mount(<Links />);
     expect(links.rows).toHaveLength(MOST_LINKS);
     expect(links.missing).toBe('too_many');
+  });
+
+  it('does not show the rest of one filter under another while that one is being read', async () => {
+    const all = manyLinks(4).map((entry) => entry.summary);
+    let answer = () => {};
+    world.overrides['radio.links'] = ({ cursor, site }) => {
+      const of = site ? all.slice(2) : all.slice(0, 2);
+      const page = { not_point_to_point: [], coverage: { devices: [] } };
+      if (!cursor) return { ...page, rows: of.slice(0, 1), next_cursor: 'more' };
+      const rest = { ...page, rows: of.slice(1), next_cursor: null };
+      return site ? new Promise((resolve) => { answer = () => resolve(rest); }) : rest;
+    };
+    let ask = (_: string) => {};
+    function Filtered() {
+      const [site, setSite] = useState('');
+      ask = setSite;
+      links = useRadioLinks(site ? { site } : {});
+      return null;
+    }
+    await mount(<Filtered />);
+    expect(links.rows.map((row) => row.id)).toEqual(['rl-0', 'rl-1']);
+    act(() => ask('hill'));
+    await later();
+    expect(links.rows.map((row) => row.id)).toEqual(['rl-2']);
+    expect(links.missing).toBe('being_read');
+    answer();
+    await later();
+    expect(links.rows.map((row) => row.id)).toEqual(['rl-2', 'rl-3']);
+    expect(links.missing).toBeNull();
   });
 
   it('shows a link once that moved from one page to the next between two reads', async () => {

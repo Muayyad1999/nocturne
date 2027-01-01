@@ -17,6 +17,9 @@ import { airText, channelOf, channelText, ended, megahertz, plainMac, REACH_LABE
 /** 0 is the master, 1 the slave: their places in `ends` and `reach`. */
 export type Side = 0 | 1;
 
+/** The reverts Nocturne armed, as far as they could be read. */
+type Ledger = readonly LedgerGuard[] | undefined;
+
 /** What the ends are called on this page. */
 export type Names = readonly [master: string, slave: string];
 
@@ -25,6 +28,39 @@ function whileApplying({ link }: LinkDetail): string | null {
   return link.state === 'executing'
     ? 'A change of this link is being applied. Ask again when it has ended.'
     : null;
+}
+
+/** Which ends still have a revert of Nocturne's that nobody has seen gone. */
+function armedOn(detail: LinkDetail, ledger: Ledger): Side[] {
+  return ([0, 1] as const).filter((side) => leftovers(ledger, detail, side).length > 0);
+}
+
+/**
+ * A revert that may still be armed on either radio stops every plan of the
+ * link: each names the one radio as what it changes and the other as what it
+ * watches. Only the removal of that revert goes ahead, and a move home
+ * ({@link goesAheadHome}).
+ */
+function whileArmed(detail: LinkDetail, names: Names, ledger: Ledger): string | null {
+  const sides = armedOn(detail, ledger);
+  return sides.length === 0
+    ? null
+    : `A revert that was left armed on ${sides.map((side) => names[side]).join(' and ')} may still run. Nothing else is planned for this link until it is gone.`;
+}
+
+/**
+ * Whether the link can go back to the channel it left last although a revert
+ * may still be armed: on the slave alone, where it can only put back a list
+ * that looks on that channel, or nothing at all.
+ */
+function goesAheadHome(detail: LinkDetail, ledger: Ledger, home: Channel | null): boolean {
+  return (
+    home !== null &&
+    leftovers(ledger, detail, 0).length === 0 &&
+    leftovers(ledger, detail, 1).every(({ restores }) =>
+      restores.every(({ value }) => value.split(',').some((entry) => entry.trim() === String(home.control_mhz))),
+    )
+  );
 }
 
 /** Why Nocturne cannot write to an end at all. */
@@ -118,8 +154,8 @@ export function listOf(radio: Radio | null | undefined): { numbers: number[]; op
 // ------------------------------------------------------------------- surveys
 
 /** Why this end cannot be surveyed, in sentences, or `null` when it can be asked for. */
-export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names): string | null {
-  const blocked = notWritable(detail, side, names) ?? whileApplying(detail);
+export function whyNoSurvey(detail: LinkDetail, side: Side, names: Names, ledger?: Ledger): string | null {
+  const blocked = notWritable(detail, side, names) ?? whileApplying(detail) ?? whileArmed(detail, names, ledger);
   if (blocked) return blocked;
 
   const way = detail.reach[side];
@@ -188,8 +224,8 @@ function revertUntested(detail: LinkDetail, side: Side, names: Names): string | 
   return null;
 }
 
-export function whyNoDrill(detail: LinkDetail, side: Side, names: Names): string | null {
-  return notWritable(detail, side, names) ?? whileApplying(detail);
+export function whyNoDrill(detail: LinkDetail, side: Side, names: Names, ledger?: Ledger): string | null {
+  return notWritable(detail, side, names) ?? whileApplying(detail) ?? whileArmed(detail, names, ledger);
 }
 
 /** What a person should know before they test a revert, a sentence each. */
@@ -211,15 +247,23 @@ export function drillCautions(detail: LinkDetail, side: Side, names: Names): str
 // ------------------------------------------------------------ the two changes
 
 /** Why nothing can be added to the slave's list. */
-export function whyNoPrepare(detail: LinkDetail, names: Names): string | null {
-  return notWritable(detail, 1, names) ?? whileApplying(detail) ?? revertUntested(detail, 1, names);
+export function whyNoPrepare(detail: LinkDetail, names: Names, ledger?: Ledger): string | null {
+  return (
+    notWritable(detail, 1, names) ??
+    whileApplying(detail) ??
+    whileArmed(detail, names, ledger) ??
+    revertUntested(detail, 1, names)
+  );
 }
 
-/** Why the master cannot be moved, wherever to. */
-export function whyNoMove(detail: LinkDetail, names: Names): string | null {
+/** Why the master cannot be moved, wherever to. `home`: {@link homeOf}, the one channel that can be left open. */
+export function whyNoMove(detail: LinkDetail, names: Names, ledger?: Ledger, home: Channel | null = null): string | null {
   const { control } = detail.link;
   if (control === 'none') return 'Nocturne can write neither end of this link.';
-  const blocked = notWritable(detail, 0, names) ?? whileApplying(detail);
+  const blocked =
+    notWritable(detail, 0, names) ??
+    whileApplying(detail) ??
+    (goesAheadHome(detail, ledger, home) ? null : whileArmed(detail, names, ledger));
   if (blocked) return blocked;
   if (detail.reach[0].reach !== 'direct') {
     return `${names[0]} ${wayTo(detail, 0)}, and Nocturne moves only a master that is reached directly: if the new channel turned bad, nothing would bring that one home.`;
@@ -262,18 +306,38 @@ export function homeOf(moves: readonly Move[] | undefined): Channel | null {
 }
 
 /** Why the link cannot be moved to this channel, beside what {@link whyNoMove} says of any. */
-export function whyNotThere(detail: LinkDetail, names: Names, to: Channel, home: Channel | null): string | null {
+export function whyNotThere(
+  detail: LinkDetail,
+  names: Names,
+  to: Channel,
+  home: Channel | null,
+  ledger?: Ledger,
+): string | null {
   if (sameChannel(to, channelOf(detail.ends[0].radio))) return `The link is on ${channelText(to)} already.`;
-  if (sameChannel(to, home) || detail.link.control !== 'both') return null;
+  if (sameChannel(to, home)) return null;
+  const armed = whileArmed(detail, names, ledger);
+  if (armed) return `${armed} Only a move back to ${home ? channelText(home) : 'the channel it left last'} can go ahead of it.`;
+  if (detail.link.control !== 'both') return null;
   return looksOn(detail.ends[1], to.control_mhz) === false
     ? `${names[1]} does not look on ${megahertz(to.control_mhz)}. Add it to its list first: moved now, the link would stay down until the revert brings it back.`
     : null;
 }
 
 /** What a person states, or should know, before they ask for a move. */
-export function moveCautions(detail: LinkDetail, names: Names, to: Channel | null, home: Channel | null): string[] {
+export function moveCautions(
+  detail: LinkDetail,
+  names: Names,
+  to: Channel | null,
+  home: Channel | null,
+  ledger?: Ledger,
+): string[] {
   const cautions: string[] = [];
   const back = to !== null && sameChannel(to, home);
+  if (back && armedOn(detail, ledger).length > 0) {
+    cautions.push(
+      `A revert that was left armed on ${names[1]} may still run. This move goes ahead of it, and the plan says what it would put back and when.`,
+    );
+  }
   if (detail.link.control === 'master_only') {
     cautions.push(
       `Nocturne cannot read the list of ${names[1]}, nor its country or power. By approving the plan you state that it will find the new channel. If it does not, the link is down until the revert brings it back.`,
@@ -301,7 +365,7 @@ export function moveCautions(detail: LinkDetail, names: Names, to: Channel | nul
  * radio the entry names. None while a change of the link runs: the one it
  * armed is doing its work.
  */
-export function leftovers(ledger: readonly LedgerGuard[] | undefined, detail: LinkDetail, side: Side): LedgerGuard[] {
+export function leftovers(ledger: Ledger, detail: LinkDetail, side: Side): LedgerGuard[] {
   if (!ledger || detail.link.state === 'executing') return [];
   const { end, radio } = detail.ends[side];
   const macs = new Set([end.mac, radio?.mac].map(plainMac).filter(Boolean));

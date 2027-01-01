@@ -18,6 +18,7 @@ import { formatTime } from '@/lib/time';
 import { useNow } from '@/lib/useNow';
 import type { Names, Side } from './can';
 import { radioInstance } from './lines';
+import { NotRead } from './parts';
 import styles from './Radio.module.css';
 import { classifyHours, countKinds, groupByDay, HOUR, HOUR_KIND, hoursOfTheWeek, HOURS_SHOWN, type HourKind } from './week';
 
@@ -29,7 +30,7 @@ const dayInFull = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'nu
 interface Lane {
   side: Side;
   kinds: HourKind[];
-  /** Hours in which a survey of this end was started, by index. */
+  /** Hours in which a survey of this end was started, by index: a mark is only for one that worked. */
   surveys: Map<number, Survey>;
 }
 
@@ -62,9 +63,8 @@ export function WeekStrip({
   );
 
   if (series.length > 0 && query.isPending) return <Skeleton shape="block" height={72} />;
-  if (query.isError) {
-    return <p className={styles.quiet}>The hours that were read could not be loaded: {query.error.message}.</p>;
-  }
+  const unread = <NotRead what="Which hours were read" query={query} />;
+  if (query.isError && !query.data) return unread;
 
   const channel = detail.ends[0].radio?.frequency_mhz ?? detail.ends[1].radio?.frequency_mhz;
   const lanes: Lane[] = asked.map(({ side }, index) => ({
@@ -77,6 +77,8 @@ export function WeekStrip({
     surveys: new Map(
       surveys
         .filter((survey) => survey.end === (side === 0 ? 'master' : 'slave'))
+        // Of two in one hour the one that worked is told.
+        .sort((a, b) => Number(a.ok) - Number(b.ok))
         .map((survey) => [hourIndex(hours, survey.started_at), survey] as const)
         .filter(([hour]) => hour !== -1),
     ),
@@ -106,6 +108,7 @@ export function WeekStrip({
 
   return (
     <div className={styles.stack}>
+      {unread}
       {lanes.length > 0 && (
         <>
           <ul className={styles.legend} aria-label="What the strip shows">
@@ -124,7 +127,7 @@ export function WeekStrip({
                 {HOUR_KIND[kind]}
               </li>
             ))}
-            {lanes.some((lane) => lane.surveys.size > 0) && (
+            {lanes.some((lane) => [...lane.surveys.values()].some((survey) => survey.ok)) && (
               <li>
                 <span className={styles.surveyKey} aria-hidden="true" />A survey
               </li>
@@ -158,7 +161,7 @@ export function WeekStrip({
                         style={{ '--hour': new Date(hours[index] ?? 0).getHours() } as CSSProperties}
                         data-hour={index}
                         data-kind={lane.kinds[index]}
-                        data-survey={lane.surveys.has(index) || undefined}
+                        data-survey={lane.surveys.get(index)?.ok || undefined}
                         data-cursor={cursor === index || undefined}
                       />
                     ))}
@@ -207,7 +210,7 @@ function readout(hours: readonly number[], index: number, lanes: readonly Lane[]
     const kind = HOUR_KIND[kinds[index] ?? 'none'];
     const survey = surveys.get(index);
     return `${names[side]}: ${kind.charAt(0).toLowerCase()}${kind.slice(1)}${
-      survey ? `, surveyed at ${short(survey.started_at)}` : ''
+      survey ? `, ${survey.ok ? 'surveyed at' : 'a survey failed at'} ${short(survey.started_at)}` : ''
     }.`;
   });
   return [hour, ...ends].join(' ');
