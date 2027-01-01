@@ -879,8 +879,28 @@ pub(crate) fn trace_summary(state: &TraceState, nodes: &BTreeMap<NodeId, Node>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::PacketEvent;
 
-    /// A trace whose request met one drop and got an answer, or not.
+    /// A trace that nothing has happened in yet.
+    fn begun() -> TraceState {
+        TraceState {
+            origin: 1,
+            request_pdu: 1,
+            started: 0,
+            inflight: 0,
+            ok: false,
+            finished_at: None,
+            done: true,
+            delivered: None,
+            worst: None,
+            lost_copy: None,
+            arrived: BTreeSet::new(),
+            verdict: None,
+            what: "Ping".to_string(),
+        }
+    }
+
+    /// How a trace ended whose request met one drop and got an answer, or not.
     fn ended(why: Why, verdict: Option<&str>) -> String {
         let halted = Halted {
             why,
@@ -890,21 +910,58 @@ mod tests {
             text: "held up.".to_string(),
         };
         let state = TraceState {
-            origin: 1,
-            request_pdu: 1,
-            started: 0,
-            inflight: 0,
-            ok: false,
-            finished_at: None,
-            done: true,
-            delivered: None,
             worst: Some(halted),
-            lost_copy: None,
-            arrived: BTreeSet::new(),
             verdict: verdict.map(str::to_string),
-            what: "Ping".to_string(),
+            ..begun()
         };
         trace_summary(&state, &BTreeMap::new())
+    }
+
+    /// What is still held against a trace after these events of its request:
+    /// a drop and its reason, or `None` for its arrival.
+    fn held_against(events: &[Option<Why>]) -> Option<Why> {
+        let mut world = World::new("lab", 0);
+        world.traces.insert(1, begun());
+        for (seq, why) in events.iter().enumerate() {
+            world.record(Note {
+                event: PacketEvent {
+                    trace: Some(1),
+                    pdu: 1,
+                    seq: seq as u32,
+                    time: 0,
+                    kind: match why {
+                        Some(_) => PacketEventKind::Dropped,
+                        None => PacketEventKind::Delivered,
+                    },
+                    at: 1,
+                    from: None,
+                    link: None,
+                    protocol: "ICMP".to_string(),
+                    summary: String::new(),
+                    layers: Vec::new(),
+                    decision: String::new(),
+                    interface: String::new(),
+                    parent: 0,
+                },
+                why: *why,
+            });
+        }
+        world.traces[&1].telling().map(|drop| drop.why)
+    }
+
+    /// Whichever of two copies is the quicker, the one that was lost is no
+    /// reason once the other got there.
+    #[test]
+    fn a_request_that_arrived_is_not_held_up_by_what_became_of_it_elsewhere() {
+        for why in [Why::ArpPending, Why::CopyLost, Why::Lost, Why::Fatal] {
+            assert_eq!(held_against(&[Some(why)]), Some(why));
+        }
+        for why in [Why::Blocked, Why::ArpPending, Why::CopyLost, Why::Lost] {
+            assert_eq!(held_against(&[Some(why), None]), None, "{why:?}");
+        }
+        assert_eq!(held_against(&[None, Some(Why::CopyLost)]), None);
+        // A device that turned it down has still turned it down.
+        assert_eq!(held_against(&[Some(Why::Fatal), None]), Some(Why::Fatal));
     }
 
     /// As traces run today a loss and an answer to what was lost do not meet in
