@@ -766,6 +766,19 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn from_any_address_leaves_the_source_to_the_system() {
+        let options = EchoOptions {
+            source: Some("::".parse().unwrap()),
+            ..EchoOptions::default()
+        };
+        // Whether this machine may send echoes or not, nothing is wrong with what was asked.
+        let result = Pinger::new()
+            .echo("127.0.0.1".parse().unwrap(), &options)
+            .await;
+        assert!(!matches!(result, Err(ProbeError::Invalid(_))), "{result:?}");
+    }
+
     #[test]
     fn echo_options_default_to_what_the_system_would_choose() {
         let options: EchoOptions = serde_json::from_str(r#"{"ttl": 1}"#).unwrap();

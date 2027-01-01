@@ -58,47 +58,55 @@ impl SystemPing {
         // Windows exits with status 0 when a router answered with an ICMP error, so only the
         // Unix exit status says anything about a reply.
         let replied = output.success && !cfg!(windows);
-        match parse_output(&output.combined(), replied, echo) {
-            Outcome::Reply { rtt_ms, ttl, bytes } => {
-                if rtt_ms > echo.timeout.as_secs_f64() * 1000.0 {
-                    return Err(ProbeError::Timeout);
-                }
-                Ok(PingReply {
-                    rtt_ms,
-                    ttl,
-                    bytes: bytes.unwrap_or(ECHO_HEADER + echo.payload),
-                })
-            }
-            Outcome::ReplyWithoutTime { ttl, bytes } => Ok(PingReply {
-                // The program measured nothing, so this is what we measured:
-                // the whole command, process start included. It is an upper
-                // bound on the round trip and nothing finer is available —
-                // only for a payload too small for `ping` to timestamp, which
-                // is the one case where this arises.
-                rtt_ms: started.elapsed().as_secs_f64() * 1000.0,
-                ttl,
-                bytes: bytes.unwrap_or(ECHO_HEADER + echo.payload),
-            }),
-            Outcome::Unreachable(reason) => Err(ProbeError::Unreachable(reason)),
-            Outcome::Local(kind, said) => Err(socket::send_error(
-                io::Error::new(kind, said),
-                echo.target,
-                echo.payload,
-            )),
-            Outcome::TooLarge => Err(icmp::too_large(echo.payload, echo.target)),
-            Outcome::FamilyMissing => Err(socket::family_missing(Family::of(echo.target))),
-            Outcome::NotSent(said) => Err(route::not_sent(echo, &said)),
-            Outcome::Denied(said) => Err(no_way_left(OS, program, LastWay::MayNotSend(&said))),
-            Outcome::NoReply => Err(no_reply(
-                cfg!(windows),
-                started.elapsed(),
-                echo.timeout,
-                &output.combined(),
-            )),
-            Outcome::Unrecognized(line) => Err(ProbeError::protocol(format!(
-                "the system ping reported a reply, but its output was not understood: {line}"
-            ))),
+        let said = output.combined();
+        let outcome = parse_output(&said, replied, echo);
+        concluded(outcome, echo, program, started.elapsed(), &said)
+    }
+}
+
+/// What the run of `program` that ended `after` this time means for the `echo` it was sent for.
+fn concluded(
+    outcome: Outcome,
+    echo: &Echo,
+    program: &str,
+    after: Duration,
+    output: &str,
+) -> Result<PingReply, ProbeError> {
+    match outcome {
+        // The program waits for longer than it was asked to: whole seconds on Linux, and see
+        // `answer::system_wait` for Windows.
+        Outcome::Reply { rtt_ms, .. } if rtt_ms > echo.timeout.as_secs_f64() * 1000.0 => {
+            Err(ProbeError::Timeout)
         }
+        Outcome::Reply { rtt_ms, ttl, bytes } => Ok(PingReply {
+            rtt_ms,
+            ttl,
+            bytes: bytes.unwrap_or(ECHO_HEADER + echo.payload),
+        }),
+        Outcome::ReplyWithoutTime { ttl, bytes } => Ok(PingReply {
+            // The program measured nothing, so this is what we measured:
+            // the whole command, process start included. It is an upper
+            // bound on the round trip and nothing finer is available —
+            // only for a payload too small for `ping` to timestamp, which
+            // is the one case where this arises.
+            rtt_ms: after.as_secs_f64() * 1000.0,
+            ttl,
+            bytes: bytes.unwrap_or(ECHO_HEADER + echo.payload),
+        }),
+        Outcome::Unreachable(reason) => Err(ProbeError::Unreachable(reason)),
+        Outcome::Local(kind, said) => Err(socket::send_error(
+            io::Error::new(kind, said),
+            echo.target,
+            echo.payload,
+        )),
+        Outcome::TooLarge => Err(icmp::too_large(echo.payload, echo.target)),
+        Outcome::FamilyMissing => Err(socket::family_missing(Family::of(echo.target))),
+        Outcome::NotSent(said) => Err(route::not_sent(echo, &said)),
+        Outcome::Denied(said) => Err(no_way_left(OS, program, LastWay::MayNotSend(&said))),
+        Outcome::NoReply => Err(no_reply(cfg!(windows), after, echo.timeout, output)),
+        Outcome::Unrecognized(line) => Err(ProbeError::protocol(format!(
+            "the system ping reported a reply, but its output was not understood: {line}"
+        ))),
     }
 }
 
@@ -1062,6 +1070,19 @@ mod tests {
         assert_eq!(parse_output(more, false), reply(1.0, Some(61), Some(240)));
         let less = "Reply from 10.78.200.2: bytes=16 (sent 32) time<1ms TTL=61\r\n";
         assert_eq!(parse_output(less, false), reply(1.0, Some(61), Some(24)));
+    }
+
+    #[test]
+    fn a_reply_that_came_after_the_time_was_over_is_none() {
+        let echo = echo_to("192.0.2.9");
+        let after = Duration::from_millis(1400);
+        let came = |rtt_ms| {
+            let outcome = reply(rtt_ms, Some(64), None);
+            concluded(outcome, &echo, "ping", after, "")
+        };
+        // 800 ms were asked for; the program was told to wait for longer.
+        assert_eq!(came(800.0).unwrap().bytes, 64);
+        assert!(matches!(came(801.0), Err(ProbeError::Timeout)));
     }
 
     #[test]
