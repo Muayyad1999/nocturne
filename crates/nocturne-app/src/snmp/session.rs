@@ -369,16 +369,24 @@ pub struct Target {
     pub fingerprint: String,
 }
 
+/// The credential a device's agent is asked with.
+fn credential_of(device: &Device) -> Option<&str> {
+    let own = device.monitor.snmp_credential_id.as_deref();
+    own.or(device.credential_id.as_deref())
+}
+
+/// Has asking this device's agent to wait for the master password?
+pub fn waits_for_the_vault(app: &App, device: &Device) -> bool {
+    credential_of(device).is_some_and(|id| credentials::behind_the_lock(app, id))
+}
+
 /// Resolve the address, version and secrets of a device's SNMP agent.
 ///
 /// The error says exactly what is missing, because "SNMP failed" is useless
 /// to the person who has to fix it.
 pub fn target(app: &App, device: &Device) -> AppResult<Target> {
-    let credential_id = device
-        .monitor
-        .snmp_credential_id
-        .clone()
-        .or_else(|| device.credential_id.clone())
+    let credential_id = credential_of(device)
+        .map(str::to_string)
         .ok_or_else(|| {
             AppError::invalid(format!(
                 "`{}` has SNMP monitoring switched on but no credential; assign one with an SNMP community or v3 user",

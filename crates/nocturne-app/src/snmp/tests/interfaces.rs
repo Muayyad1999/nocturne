@@ -316,7 +316,7 @@ async fn an_address_has_the_length_of_its_prefix_from_whichever_table_says_it() 
     assert_eq!(ports["Gi1/0/3"]["ipv4"], json!(["10.0.8.1/32"]));
     assert_eq!(
         setup.missing("interfaces").await[0],
-        "1 of the device's IP addresses are on interfaces the agent does not list"
+        "1 IP address is on an interface the agent does not list"
     );
 }
 

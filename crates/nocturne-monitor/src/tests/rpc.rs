@@ -139,7 +139,7 @@ async fn monitor_poll_now_runs_a_job_over_the_devices_it_is_given() {
             assert_eq!(job["state"], "succeeded", "{job:#?}");
             assert_eq!(
                 job["result"],
-                json!({"polled": 2, "up": 1, "down": 1, "failed": 0})
+                json!({"polled": 2, "up": 1, "down": 1, "unknown": 0, "failed": 0})
             );
             assert_eq!(harness.probe.count("10.0.0.1"), 1);
             return;

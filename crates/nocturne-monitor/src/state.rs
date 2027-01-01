@@ -72,6 +72,9 @@ pub struct DeviceRuntime {
     /// QoS comes off the command line on its own cadence, also on a device
     /// whose interfaces come from SNMP every minute.
     pub last_qos_mono: Option<i64>,
+    /// The last read that worked found no policy on the device at all, so it
+    /// is asked at the slower pace ([`crate::qos::due`]).
+    pub qos_no_policy: bool,
     pub qos: crate::qos::QosRuntime,
     /// When the agent was last asked which ifIndex is which interface
     /// ([`crate::ifindex`]), and a fingerprint of the interface names the
@@ -82,6 +85,9 @@ pub struct DeviceRuntime {
     /// started. Until they have, an alert of theirs that was open when it
     /// started says what was known before — see `alerts::announce_owed`.
     pub evaluated: bool,
+    /// The last poll left something unasked because the vault was locked,
+    /// so the next one is due as soon as it is not.
+    pub locked_out: bool,
 }
 
 impl DeviceRuntime {
@@ -151,6 +157,8 @@ pub struct CheckRuntime {
     /// When the last run began, as a reading of [`Clock::monotonic_ms`];
     /// `None` until the scheduler has given the check its slot.
     pub last_run_mono: Option<i64>,
+    /// The last run could not ask because the vault was locked.
+    pub locked_out: bool,
 }
 
 #[derive(Default)]
@@ -182,6 +190,25 @@ pub struct Runtime {
     /// Where the last pass over the alerts that still owe a firing notice
     /// stopped, as (started_at, id); `None` to begin with the oldest.
     pub owed_after: Option<(i64, String)>,
+    /// Channels that are being sent what waited for the vault, so that the
+    /// next pass does not send it to them a second time ([`crate::held`]).
+    pub serving: HashSet<String>,
+    /// The locking of the vault this has been watching; `None` while it is
+    /// open.
+    pub locking: Option<Locking>,
+}
+
+/// A locking of the vault, as the monitor first saw it.
+#[derive(Clone, Copy, Debug)]
+pub struct Locking {
+    /// What tells it from the next one: the vault's own time for it, which is
+    /// not compared with any other.
+    pub since: i64,
+    /// When it was seen, as an alert says it.
+    pub seen_at: i64,
+    /// The same moment as a reading of [`Clock::monotonic_ms`], for how long
+    /// it has lasted.
+    pub tick: i64,
 }
 
 /// This feature's runtime state, registered on the app.

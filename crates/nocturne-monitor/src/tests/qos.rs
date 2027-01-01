@@ -1132,6 +1132,66 @@ async fn qos_is_read_on_its_own_cadence_in_the_poll_s_one_session() {
 // --------------------------------------------------------------------- the rule
 
 #[tokio::test(start_paused = true)]
+async fn a_device_without_a_policy_is_signed_in_to_for_qos_once_an_hour_or_when_somebody_asks() {
+    let (lab, id, _snmp) = edge_with_snmp().await;
+    // A switch on the real network has no policy, and never will have one.
+    let real = |runtime: &mut crate::state::DeviceRuntime, now: i64, ago_s: i64| {
+        runtime.last_cli_mono = Some(now);
+        runtime.last_qos_mono = Some(now - ago_s * 1_000);
+    };
+    let state = lab.app.state::<MonitorState>();
+    let settings = crate::settings::MonitorSettings::load(&lab.app);
+    let due_after = |ago_s: i64| {
+        let now = state.monotonic();
+        state.device(&id, |runtime| real(runtime, now, ago_s));
+        state.device(&id, |runtime| {
+            crate::qos::due(
+                false,
+                &settings,
+                runtime.last_qos_mono,
+                runtime.qos_no_policy,
+                now,
+            )
+        })
+    };
+    report(&lab, 100_000, "");
+    assert_eq!(poll(&lab, &id).await.qos_read, Some(true));
+    assert!(!due_after(300) && !due_after(3_599) && due_after(3_600));
+
+    // Somebody presses Read, and is not told about the last hour.
+    shown(&lab);
+    due_after(5);
+    lab.app
+        .rpc("monitor.poll", json!({"id": id}))
+        .await
+        .unwrap();
+    after(5).await;
+    assert_eq!(shown(&lab), ["show policy-map interface"]);
+
+    // It has one now, and is read for it as any other.
+    report(
+        &lab,
+        100_100,
+        &listing((1_000, 0), (50_000, 400), (9_000, 3_000)),
+    );
+    lab.app
+        .rpc("monitor.poll", json!({"id": id}))
+        .await
+        .unwrap();
+    after(5).await;
+    assert_eq!(shown(&lab), ["show policy-map interface"]);
+    assert!(!due_after(299) && due_after(300));
+    // Which a person asking does not change.
+    due_after(5);
+    lab.app
+        .rpc("monitor.poll", json!({"id": id}))
+        .await
+        .unwrap();
+    after(5).await;
+    assert!(shown(&lab).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_congestion_rule_waits_five_minutes_and_ignores_a_policer() {
     let (lab, id) = edge().await;
     // Lab devices alert only when a rule opts in.
@@ -2101,7 +2161,10 @@ async fn an_snmp_polled_device_is_asked_for_its_classes_alone_and_timed_by_its_s
     );
     let second = poll(&lab, &id).await;
     assert_eq!(second.qos_read, Some(true));
-    assert_eq!(second.sources.cli.at, None, "the CLI fallback was not due");
+    assert_eq!(
+        second.sources.cli.at, first.sources.cli.at,
+        "the CLI fallback was not due"
+    );
     assert_eq!(shown(&lab), ["show policy-map interface"]);
     // The read before was timed by the session's own uptime and this one by
     // sysUpTime: two clocks, so no interval between them.

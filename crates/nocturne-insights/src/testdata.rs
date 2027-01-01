@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use nocturne_app::collect::Kept;
 use nocturne_app::model::{Device, LabRef, Transport};
 use nocturne_app::store::Store;
 use nocturne_drivers::hier::Syntax;
@@ -41,6 +42,17 @@ fn data<T>(rows: Vec<T>, at: i64) -> Data<T> {
         rows,
         at,
         source: "cli".into(),
+        kept: Vec::new(),
+    }
+}
+
+/// A column that is of an earlier read than the rest of its document.
+pub fn kept(field: &str, source: &str, rows: &[&str]) -> Kept {
+    Kept {
+        field: field.into(),
+        source: source.into(),
+        at: NOW - 3_600_000,
+        rows: rows.iter().map(ToString::to_string).collect(),
     }
 }
 

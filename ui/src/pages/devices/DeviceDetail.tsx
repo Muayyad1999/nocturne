@@ -724,7 +724,12 @@ function CollectedKind({
           </Button>
         )}
       </div>
-      <ReadTrouble failure={failure} missing={stored.data.missing} kept={stored.data.kept} />
+      <ReadTrouble
+        failure={failure}
+        absence={absence}
+        missing={stored.data.missing}
+        kept={stored.data.kept}
+      />
       <div className={fill ? styles.fill : undefined}>
         <KindTable
           kind={kind}
@@ -797,7 +802,11 @@ function KindCard({
           {failure ? KIND_DESCRIPTION[kind] : `Never collected. ${KIND_DESCRIPTION[kind]}`}
         </p>
       )}
-      <ReadTrouble failure={failure} missing={status?.missing} />
+      <ReadTrouble
+        failure={failure}
+        absence={status && absence}
+        missing={status?.missing}
+      />
 
       <div className={styles.kindFoot}>
         {status && (
@@ -950,9 +959,13 @@ function NeighboursPanel({
         </div>
       ) : (
         <>
-          {(failure || stored.data.missing) && (
+          {(failure || absence || stored.data.missing) && (
             <div className={styles.inPanel}>
-              <ReadTrouble failure={failure} missing={stored.data.missing} />
+              <ReadTrouble
+                failure={failure}
+                absence={absence}
+                missing={stored.data.missing}
+              />
             </div>
           )}
           <KindTable

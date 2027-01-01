@@ -579,7 +579,8 @@ impl Reader {
     /// and then again VLAN 30 is database 3, or all VLANs share one. The
     /// table that says so is `dot1qVlanCurrentTable`; where an agent leaves it
     /// out, and the profile does not say it either, the numbers are taken for
-    /// VLANs only if they turn out to be ones the device has. No VLAN is an answer; a wrong one is not.
+    /// VLANs only if they turn out to be ones the device has. No VLAN is an
+    /// answer; a wrong one is not.
     async fn vlans_of(&mut self, databases: &BTreeSet<u32>) -> Asked<BTreeMap<u32, u32>> {
         let rows = self
             .agent
@@ -757,8 +758,8 @@ impl Reader {
     fn settled(&mut self, placed: Placed) -> Vec<MacEntry> {
         if !placed.lost.is_empty() {
             self.missing(format!(
-                "{} addresses are on bridge ports {}, which the agent ties to no interface",
-                placed.lost.len(),
+                "{} on a bridge port the agent ties to no interface: {}",
+                text::there_are(placed.lost.len(), "address"),
                 some_of(&ports_of(&placed.lost))
             ));
         }

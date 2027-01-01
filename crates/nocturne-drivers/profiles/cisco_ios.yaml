@@ -80,6 +80,12 @@ cli:
     # "CBWFQ: Not supported on ATM interfaces with UBR configuration."
     - '^CBWFQ: Not supported\b'
 
+operations:
+  # Prints the RSA host key itself ("IOS Keys in SECSH format(ssh-rsa, base64
+  # encoded)"), wrapped over several lines, and no fingerprint. Old releases
+  # print neither.
+  host_key: show ip ssh
+
 config:
   # The dead-man switch of IOS: a scheduled reload that is cancelled once the
   # change is known to be good. If the change cuts the management path, the

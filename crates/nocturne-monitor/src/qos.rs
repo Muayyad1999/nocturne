@@ -495,9 +495,22 @@ pub fn reads(platform: &Platform) -> bool {
 /// Its own cadence, and deliberately blind to whether SNMP answered: SNMP
 /// carries no QoS, so a device whose interfaces are polled over SNMP is
 /// still asked on its command line this often.
-pub fn due(lab: bool, settings: &MonitorSettings, last_mono: Option<i64>, tick: i64) -> bool {
+///
+/// With `no_policy` on it when it was last read, it is asked as seldom as
+/// for the tables that change when somebody configures a device: each read is
+/// a login, and most switches have no policy and never will. One in a lab
+/// costs nobody a login.
+pub fn due(
+    lab: bool,
+    settings: &MonitorSettings,
+    last_mono: Option<i64>,
+    no_policy: bool,
+    tick: i64,
+) -> bool {
     let cadence = if lab {
         LAB_QOS_INTERVAL_S
+    } else if no_policy {
+        settings.qos_interval_s.max(settings.tables_slow_interval_s)
     } else {
         settings.qos_interval_s
     };
@@ -1226,21 +1239,28 @@ mod tests {
     fn the_qos_read_is_due_on_its_own_cadence_and_sooner_in_a_lab() {
         let settings = MonitorSettings::default();
         // Never read: due at once.
-        assert!(due(false, &settings, None, 0));
+        assert!(due(false, &settings, None, false, 0));
         // A device on the real network: every five minutes, and not before.
-        assert!(!due(false, &settings, Some(1_000), 1_000 + 299_999));
-        assert!(due(false, &settings, Some(1_000), 1_000 + 300_000));
+        assert!(!due(false, &settings, Some(1_000), false, 1_000 + 299_999));
+        assert!(due(false, &settings, Some(1_000), false, 1_000 + 300_000));
         // A lab device: every thirty seconds.
-        assert!(!due(true, &settings, Some(1_000), 1_000 + 29_999));
-        assert!(due(true, &settings, Some(1_000), 1_000 + 30_000));
+        assert!(!due(true, &settings, Some(1_000), false, 1_000 + 29_999));
+        assert!(due(true, &settings, Some(1_000), false, 1_000 + 30_000));
+        // One without a policy when it was last read: with the slow tables.
+        let bare = |lab, after| due(lab, &settings, Some(1_000), true, 1_000 + after);
+        assert!(!bare(false, 3_599_999) && bare(false, 3_600_000));
+        assert!(bare(true, 30_000), "a lab device costs nobody a login");
         // And as often as the settings say.
         let hourly = MonitorSettings {
             qos_interval_s: 3_600,
             ..MonitorSettings::default()
         };
-        assert!(!due(false, &hourly, Some(0), 3_599_000));
-        assert!(due(false, &hourly, Some(0), 3_600_000));
-        assert!(due(true, &hourly, Some(0), 30_000), "a lab keeps its own");
+        assert!(!due(false, &hourly, Some(0), false, 3_599_000));
+        assert!(due(false, &hourly, Some(0), false, 3_600_000));
+        assert!(
+            due(true, &hourly, Some(0), false, 30_000),
+            "a lab keeps its own"
+        );
     }
 
     #[test]

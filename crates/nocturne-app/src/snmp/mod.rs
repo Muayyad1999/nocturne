@@ -60,7 +60,7 @@ use crate::error::{AppError, AppResult};
 use crate::model::Device;
 use crate::util::now_ms;
 use crate::{inventory, profiles};
-pub use session::SnmpState;
+pub use session::{SnmpState, waits_for_the_vault};
 
 /// The kinds an agent can be asked for, in the order it is asked.
 pub const KINDS: [Kind; 10] = [

@@ -80,14 +80,14 @@ impl Reader {
         }
         if found.unreadable > 0 {
             self.missing(format!(
-                "{} neighbours are left out, because their address cannot be read",
-                found.unreadable
+                "{} left out, because no address can be read there",
+                text::there_are(found.unreadable, "neighbour")
             ));
         }
         if found.unknown > 0 {
             self.missing(format!(
-                "{} entries name an interface the agent does not list, so theirs is left empty",
-                found.unknown
+                "{} on an interface the agent does not list, which is left empty",
+                text::there_are(found.unknown, "neighbour")
             ));
         }
         Ok(Some(found.entries))

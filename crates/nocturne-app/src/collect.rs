@@ -133,6 +133,17 @@ impl Stored {
             .filter_map(|row| serde_json::from_value(row.clone()).ok())
             .collect()
     }
+
+    /// Over what and when one column of one row was read; `row` is the name
+    /// of the interface, and nothing for the facts. Whoever says where a value
+    /// is from or how old it is, or compares it with another device's, has to
+    /// go by this and not by the document ([`Kept`]).
+    pub fn read_of(&self, field: &str, row: &str) -> (&str, i64) {
+        let kept = self.kept.iter().find(|kept| kept.is_of(field, row));
+        kept.map_or((&self.source, self.collected_at), |kept| {
+            (&kept.source, kept.at)
+        })
+    }
 }
 
 /// See [`Stored::typed`].
@@ -847,7 +858,9 @@ pub async fn run_within(
                     .into_iter()
                     .map(|kind| (kind, err.message.clone()))
                     .collect();
-                    record_failures(app, &device.id, &failed, over_a_command_line(&device))?;
+                    if !err.is_vault_locked() {
+                        record_failures(app, &device.id, &failed, over_a_command_line(&device))?;
+                    }
                     collected.snapshot.problems.extend(as_problems(failed));
                     collected.line = Some(Err(err));
                 }
@@ -1029,7 +1042,10 @@ async fn over_snmp(
                 .filter(|kind| !trying.contains(kind))
                 .map(|kind| (*kind, err.message.clone()))
                 .collect();
-            record_failures(app, &device.id, &failed, OVER_SNMP)?;
+            // Behind a locked vault nobody was asked, and nobody has failed.
+            if !err.is_vault_locked() {
+                record_failures(app, &device.id, &failed, OVER_SNMP)?;
+            }
             collected.snapshot.problems.extend(as_problems(failed));
             collected.agent = Some(Err(err));
         }
