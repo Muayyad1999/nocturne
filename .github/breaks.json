@@ -1,0 +1,121 @@
+[
+ {
+  "name": "the day a plan ended on is not charged",
+  "file": "crates/nocturne-isp/src/calendar.rs",
+  "old": "Days::new(first, self.day(to.saturating_sub(1)).saturating_add(1))",
+  "new": "Days::new(first, self.day(to.saturating_sub(1)))",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "a run passes over whoever is not active",
+  "file": "crates/nocturne-isp/src/runs.rs",
+  "old": "        if had.is_empty() {\n            continue;\n        }\n        let open_plan",
+  "new": "        if had.is_empty() || !had.is_empty() {\n            continue;\n        }\n        let open_plan",
+  "test": "cargo test -p nocturne-isp --test runs"
+ },
+ {
+  "name": "a suspended customer is billed without a tick",
+  "file": "crates/nocturne-isp/src/runs.rs",
+  "old": "let left_out = customer.state == CustomerState::Suspended\n            && !by_name",
+  "new": "let left_out = customer.state == CustomerState::Suspended\n            && by_name",
+  "test": "cargo test -p nocturne-isp --test runs"
+ },
+ {
+  "name": "a cancelled account with an open plan is billed to the end of the month",
+  "file": "crates/nocturne-isp/src/runs.rs",
+  "old": ".find(|plan| customer.state == CustomerState::Cancelled && plan.end().is_none())",
+  "new": ".find(|plan| customer.state == CustomerState::Suspended && plan.end().is_none())",
+  "test": "cargo test -p nocturne-isp --test runs"
+ },
+ {
+  "name": "a day on a bill is charged again",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "        days.without(&taken)\n            .into_iter()\n            .map(|days| Part {",
+  "new": "        days.without(&[])\n            .into_iter()\n            .map(|days| Part {",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "a yearly plan is charged in any period",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "            if window.days.holds(whole) {",
+  "new": "            if window.days.holds(whole) || !whole.meet(window.days).is_empty() {",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "the parts of a plan are rounded each alone",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "runs.filter(|run| run.len() >= 2)",
+  "new": "runs.filter(|run| run.len() >= 99)",
+  "test": "cargo test -p nocturne-isp --test billing"
+ },
+ {
+  "name": "rounding goes down always",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "if i128::from(rest) * 2 >= i128::from(step) {",
+  "new": "if i128::from(rest) * 2 >= i128::from(step) * 9 {",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "the setting for rounding is not read",
+  "file": "crates/nocturne-isp/src/billing.rs",
+  "old": "rounding: settings.rounding_step(customer.currency),",
+  "new": "rounding: None,",
+  "test": "cargo test -p nocturne-isp --test days"
+ },
+ {
+  "name": "issuing many stops being a preview by default",
+  "file": "crates/nocturne-isp/src/api.rs",
+  "old": "dry_run: params.dry_run.unwrap_or(true),",
+  "new": "dry_run: params.dry_run.unwrap_or(false),",
+  "test": "cargo test -p nocturne-isp --test runs"
+ },
+ {
+  "name": "terms that were to follow stay when the plan ends",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "            if *first > follow_until {",
+  "new": "            if *first > follow_until && *first < 0 {",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "cancelling leaves the plans running",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "ended = end_with_the_account(conn, &business, &customer.id, last_day, now)?;",
+  "new": "ended = Vec::new(); let _ = end_with_the_account;",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "an amendment keeps the old tariff's name",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "            tariff_name: tariff.name.clone(),\n            mbit: tariff.mbit,\n            unit: tariff.unit,\n            unit_price: tariff.price,\n            period: tariff.period,\n            ..before.clone()",
+  "new": "            mbit: tariff.mbit,\n            unit: tariff.unit,\n            unit_price: tariff.price,\n            period: tariff.period,\n            ..before.clone()",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "one sentence for every state",
+  "file": "crates/nocturne-isp/src/records.rs",
+  "old": "let after = match state {",
+  "new": "let after = match if ended < 99 { CustomerState::Suspended } else { state } {",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "what was billed beyond the last day is not said",
+  "file": "crates/nocturne-isp/src/plans.rs",
+  "old": "            beyond: self.beyond()?,",
+  "new": "            beyond: self.beyond()?.into_iter().take(0).collect(),",
+  "test": "cargo test -p nocturne-isp --test plans"
+ },
+ {
+  "name": "the trail writes the due day as a moment",
+  "file": "crates/nocturne-isp/src/api.rs",
+  "old": "                    Calendar::stored(invoice.utc_offset_minutes)\n                        .date_text(invoice.due_at.unwrap_or_default())",
+  "new": "                    invoice.due_at.unwrap_or_default()",
+  "test": "cargo test -p nocturne-isp --test words"
+ },
+ {
+  "name": "the trail leaves the currency out",
+  "file": "crates/nocturne-isp/src/api.rs",
+  "old": "                    invoice.total.said(),\n                    Calendar",
+  "new": "                    invoice.total.minor,\n                    Calendar",
+  "test": "cargo test -p nocturne-isp --test words"
+ }
+]
