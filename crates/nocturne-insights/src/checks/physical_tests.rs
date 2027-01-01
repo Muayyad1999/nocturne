@@ -1563,8 +1563,15 @@ fn a_port_that_was_usable_since_the_switch_disabled_it_is_not_disabled_by_it() {
         let (report, id) = after(Some(false), &log);
         assert!(report.findings.is_empty(), "{log:?}");
         assert!(report.judged_ids().contains(&id), "{log:?}");
+        assert!(
+            report.proven_ids().contains(&id),
+            "the log says so: {log:?}"
+        );
         assert!(report.standing_ids().is_empty(), "{log:?}");
     }
+    // That it has a link now is what the device was read to say.
+    let (report, id) = after(Some(true), &[disabled]);
+    assert!(report.judged_ids().contains(&id) && report.proven_ids().is_empty());
     // It tried again and was disabled again; and a link that came up before
     // it was disabled is how it got there.
     for log in [vec![disabled, retry, disabled], vec![up, disabled]] {

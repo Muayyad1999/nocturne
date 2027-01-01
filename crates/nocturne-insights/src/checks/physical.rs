@@ -833,10 +833,9 @@ pub fn err_disabled(world: &World, settings: &Settings, report: &mut CheckReport
             let Some(port) = data.interface(&held.subject) else {
                 continue;
             };
-            if port.oper_up == Some(true)
-                || port.admin_up == Some(false)
-                || recovered(data.id(), &port.name)
-            {
+            if recovered(data.id(), &port.name) {
+                report.proven(data.id(), &held.subject);
+            } else if port.oper_up == Some(true) || port.admin_up == Some(false) {
                 report.judged(data.id(), &held.subject);
             } else if port.oper_up == Some(false) {
                 report.stands(&held.id);

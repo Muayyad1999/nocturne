@@ -20,6 +20,7 @@ pub mod l3;
 pub mod physical;
 pub mod qos;
 pub mod security;
+mod segments;
 
 use nocturne_drivers::model::Interface;
 

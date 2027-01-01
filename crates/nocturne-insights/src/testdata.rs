@@ -56,6 +56,7 @@ impl DeviceData {
     pub fn in_lab(mut self, lab_id: &str) -> DeviceData {
         let node = std::mem::take(&mut self.device.name);
         self.device.name = format!("{lab_id}/{node}");
+        self.device.site = format!("Lab: {lab_id}");
         self.device.transport = Transport::Sim;
         self.device.lab = Some(LabRef {
             lab_id: lab_id.to_string(),

@@ -1626,6 +1626,12 @@ fn a_finding_about_a_class_that_is_gone_ends() {
             .into(),
         );
     };
+    // An earlier read, taken then, was the first without it.
+    let lacked = |world: &mut World, at: i64| {
+        for held in world.held.values_mut().flatten() {
+            held.missing_at = Some(at);
+        }
+    };
     let subject = VOICE.replace('|', " ");
     let dropping = |world: &mut World| {
         sampled(
@@ -1642,6 +1648,18 @@ fn a_finding_about_a_class_that_is_gone_ends() {
     sampled(&mut gone, "qos.queue_drop_ps", OTHER, &steady(0.0));
     let id = hold(&mut gone, "qos_class_dropping", "a", &subject);
     read(&mut gone, NOW - MINUTE, &[OTHER]);
+    let first = run("qos_class_dropping", &gone);
+    assert!(
+        first.findings.is_empty() && first.over_ids().is_empty(),
+        "one read can be cut short"
+    );
+    assert_eq!(first.missing_ids().get(&id), Some(&(NOW - MINUTE)));
+    lacked(&mut gone, NOW - MINUTE);
+    assert!(
+        run("qos_class_dropping", &gone).over_ids().is_empty(),
+        "the same read again"
+    );
+    lacked(&mut gone, NOW - 6 * MINUTE);
     let report = run("qos_class_dropping", &gone);
     assert!(report.findings.is_empty(), "nor is it found anew");
     let why = report.over_ids().get(&id).expect("over");
@@ -1655,6 +1673,7 @@ fn a_finding_about_a_class_that_is_gone_ends() {
     let mut bare = router();
     let id = hold(&mut bare, "qos_class_dropping", "a", &subject);
     read(&mut bare, NOW - MINUTE, &[]);
+    lacked(&mut bare, NOW - 6 * MINUTE);
     let report = run("qos_class_dropping", &bare);
     assert!(report.evaluated().is_empty() && report.over_ids().contains_key(&id));
 

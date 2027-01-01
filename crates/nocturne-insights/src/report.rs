@@ -44,6 +44,8 @@ pub struct CheckReport {
     /// Insight ids of the subjects it judged by themselves, on devices the
     /// scan may not have been about.
     judged: BTreeSet<String>,
+    /// Of those, the ones a log line decided and not what was collected.
+    proven: BTreeSet<String>,
     /// Insight ids of the subjects it could not judge.
     undecided: BTreeSet<String>,
     /// Insight ids of the findings that are still true.
@@ -76,6 +78,15 @@ impl CheckReport {
     /// the far end of its uplink, and nothing else over there.
     pub fn judged(&mut self, device_id: &str, subject: &str) {
         self.judged
+            .insert(insight_id(self.check, device_id, subject));
+    }
+
+    /// As [`CheckReport::judged`], where a line in the log says that it is
+    /// over: that is no less true for being read twice, and no later reading
+    /// of the device has to confirm it.
+    pub fn proven(&mut self, device_id: &str, subject: &str) {
+        self.judged(device_id, subject);
+        self.proven
             .insert(insight_id(self.check, device_id, subject));
     }
 
@@ -162,6 +173,10 @@ impl CheckReport {
 
     pub fn judged_ids(&self) -> &BTreeSet<String> {
         &self.judged
+    }
+
+    pub fn proven_ids(&self) -> &BTreeSet<String> {
+        &self.proven
     }
 
     /// The insight ids of the subjects this check could not judge.

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use nocturne_app::store::Store;
 use nocturne_app::testing::{self, Lab};
+use nocturne_app::util::now_ms;
 use nocturne_app::{App, AppBuilder, AppConfig, AppError, AppResult};
 use nocturne_drivers::model::Kind;
 use parking_lot::Mutex;
@@ -257,6 +258,21 @@ pub async fn lab(names: &[&str], with: With) -> Lab {
 /// Store collected rows for a device, as a collector would.
 pub fn collected(app: &App, device_id: &str, kind: Kind, rows: Vec<Value>) {
     nocturne_app::collect::store(app, device_id, kind, rows, "cli").expect("collected rows stored");
+}
+
+/// Every device is read once more, and answers what it answered last time.
+pub async fn read_again(app: &App) {
+    // A reading is later than another by its time, to the millisecond.
+    let now = now_ms();
+    while now_ms() <= now {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+    }
+    for kind in Kind::ALL {
+        let all = nocturne_app::collect::latest_all(app, kind).expect("what was collected");
+        for read in all {
+            collected(app, &read.device_id, kind, read.rows);
+        }
+    }
 }
 
 /// Store a configuration snapshot, as the configuration feature would.

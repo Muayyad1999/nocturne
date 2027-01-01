@@ -663,13 +663,17 @@ async fn a_finding_about_a_class_that_monitoring_no_longer_lists_ends() {
         assert_eq!(insight_state(app, &id).await.0, "open", "{error}");
     }
 
+    // Gone at one read, which can be cut short, and at the next.
+    lists("ok", Value::Null, &[other]);
+    for _ in 0..3 {
+        scan(app, json!({})).await;
+        assert_eq!(insight_state(app, &id).await.0, "open");
+    }
+    common::read_again(app).await;
     lists("ok", Value::Null, &[other]);
     scan(app, json!({})).await;
     let over = app.rpc("insights.get", json!({"id": id})).await.unwrap();
-    assert_eq!(
-        over["state"], "resolved",
-        "at once: there is nothing to wait for"
-    );
+    assert_eq!(over["state"], "resolved");
     let why = over["ended"].as_str().expect("a reason");
     assert!(why.contains("VOICE is not on WAN1 any more"), "{why}");
     assert_eq!(

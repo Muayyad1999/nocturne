@@ -92,7 +92,7 @@ async fn a_scan_is_a_job_and_its_findings_are_listed_filtered_and_counted() {
 }
 
 #[tokio::test]
-async fn a_finding_keeps_its_id_and_resolves_after_two_clean_scans() {
+async fn a_finding_keeps_its_id_and_resolves_after_two_clean_readings() {
     let lab = mismatched(With::all()).await;
     let (app, one) = (&lab.app, lab.id("SW1"));
 
@@ -110,17 +110,22 @@ async fn a_finding_keeps_its_id_and_resolves_after_two_clean_scans() {
     assert_eq!(again["first_seen"], first["first_seen"]);
     assert!(again["last_seen"].as_i64().unwrap() >= first["last_seen"].as_i64().unwrap());
 
-    // Somebody fixes the port. One clean scan is not enough.
+    // Somebody fixes the port. One clean reading is not enough, however often
+    // it is scanned, and the finding says what it waits for.
     duplex(app, &one, "a-full");
-    scan(app, json!({})).await;
-    assert_eq!(
-        app.rpc("insights.get", json!({"id": id})).await.unwrap()["state"],
-        "open"
-    );
+    for _ in 0..3 {
+        scan(app, json!({})).await;
+        let waiting = app.rpc("insights.get", json!({"id": id})).await.unwrap();
+        assert_eq!(waiting["state"], "open");
+        let read = waiting["not_found_at"].as_i64().expect("as of when");
+        assert!(read <= now_ms() && read >= first["first_seen"].as_i64().unwrap() - 60_000);
+    }
+    common::read_again(app).await;
     let second = scan(app, json!({})).await;
     assert_eq!(second["resolved"], 1);
     let resolved = app.rpc("insights.get", json!({"id": id})).await.unwrap();
     assert_eq!(resolved["state"], "resolved");
+    assert_eq!(resolved.get("not_found_at"), None);
     assert!(resolved["resolved_at"].as_i64().is_some());
     assert!(
         open_subjects(app, "duplex_mismatch").await.is_empty(),

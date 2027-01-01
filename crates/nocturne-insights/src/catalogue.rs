@@ -9,6 +9,7 @@ use serde::Serialize;
 
 use crate::checks;
 use crate::model::{Category, Severity};
+use crate::readings::Source;
 use crate::report::CheckReport;
 use crate::settings::{Problem, Settings};
 use crate::world::World;
@@ -21,6 +22,10 @@ pub struct Check {
     pub severity: Severity,
     /// Collected kinds and other sources it reads, for the catalogue screen.
     pub needs: &'static [&'static str],
+    /// The collected documents its verdict is from. A finding ends only when
+    /// each of them was read again and it is still not there. Empty for what
+    /// samples or log lines prove, and for a backup, which is its own proof.
+    pub judges: &'static [Source],
     pub description: &'static str,
     /// When the check reports "not evaluated" instead of "nothing found".
     pub not_evaluated: &'static str,
@@ -75,6 +80,9 @@ pub fn info(settings: &Settings) -> Vec<CheckInfo> {
 const INTERFACES: &[&str] = &["interfaces"];
 const LINK: &[&str] = &["interfaces", "neighbors (or the topology feature)"];
 
+const LINKED: &[Source] = &[Source::Interfaces, Source::Neighbors];
+const CONFIG: &[Source] = &[Source::Config];
+
 pub static CHECKS: &[Check] = &[
     // ----------------------------------------------------------- physical
     Check {
@@ -83,6 +91,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::High,
         needs: LINK,
+        judges: LINKED,
         description: "The two ends of a link settled on different duplex, which gives late \
             collisions, CRC errors and a link that works until it is busy. Only resolved duplex \
             counts: a port still auto-negotiating says `auto`, which is not a verdict. Half duplex \
@@ -99,6 +108,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::Medium,
         needs: &["interfaces", "neighbors"],
+        judges: LINKED,
         description: "A port that another network device is plugged into is running half duplex \
             at 100 Mb/s or more. Even where the far end agrees, this is almost always a forced \
             setting left behind on one side. Ports whose far end is also managed are left to \
@@ -114,6 +124,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::High,
         needs: LINK,
+        judges: LINKED,
         description: "The two ends of an up link report different speeds. Down ports are not \
             compared: what a down port calls its speed is the configured maximum, not the speed \
             of a link.",
@@ -128,6 +139,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::Medium,
         needs: LINK,
+        judges: LINKED,
         description: "The two ends of a link are configured with different MTUs, which breaks \
             large frames while small ones work. Differences of 18 bytes or less are ignored: \
             vendors disagree about whether the Ethernet header and FCS are part of the MTU, and \
@@ -143,6 +155,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::Medium,
         needs: &["interfaces", "the previous collection of interfaces"],
+        judges: &[Source::Interfaces],
         description: "Input errors or CRCs grew between the last two collections, fast enough to \
             matter against the packets the port received; a port that received hardly any is \
             reported with the two counts and not with a rate. A counter that is merely non-zero is \
@@ -159,6 +172,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::High,
         needs: &["`if.oper` samples (monitoring), or link up/down log entries"],
+        judges: &[],
         description: "The link went up and down repeatedly within an hour — a failing transceiver, \
             a damaged cable, or a device at the far end rebooting in a loop. Counted from polled \
             `if.oper` samples when monitoring runs, otherwise from link up/down log lines.",
@@ -175,6 +189,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::High,
         needs: &["link error log entries", "interfaces"],
+        judges: &[Source::Interfaces],
         description: "The switch disabled a port itself — BPDU guard, port security, a link flap \
             threshold or a loop — and it is still down. Read from the device's own log lines, with \
             the cause the platform printed; a port that has since come back up is not reported.",
@@ -194,6 +209,7 @@ pub static CHECKS: &[Check] = &[
             "neighbors",
             "the previous collection of neighbors",
         ],
+        judges: LINKED,
         description: "A port that a network device was plugged into is administratively up but \
             the link is down. Ports that were shut are not reported — that is somebody's decision, \
             not a fault.",
@@ -209,6 +225,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Capacity,
         severity: Severity::Medium,
         needs: &["`if.util_pct` samples (monitoring)"],
+        judges: &[],
         description: "The port spent most of a long stretch above the utilisation threshold, with \
             the hour of day it peaks in. A single busy poll is not congestion, and only the \
             samples since the last gap count.",
@@ -230,6 +247,7 @@ pub static CHECKS: &[Check] = &[
             "neighbors (or the topology feature)",
             "running configuration",
         ],
+        judges: &[Source::Interfaces, Source::Neighbors, Source::Config],
         description: "The two ends of a trunk put untagged frames in different VLANs, which \
             bridges two VLANs together. Taken from the collected trunk native VLAN, or from \
             `switchport trunk native vlan` in the configuration — where an IOS-style trunk has no \
@@ -250,6 +268,12 @@ pub static CHECKS: &[Check] = &[
             "neighbors (or the topology feature)",
             "vlans",
         ],
+        judges: &[
+            Source::Interfaces,
+            Source::Neighbors,
+            Source::Vlans,
+            Source::Config,
+        ],
         description: "Both ends of a trunk restrict the VLANs they carry, and the two lists \
             differ, so traffic in the odd VLANs is dropped at one end. One end allowing everything \
             and the other a list is *not* reported: that is how a pruned trunk is normally built.",
@@ -265,6 +289,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L2,
         severity: Severity::High,
         needs: &["vlans", "interfaces", "running configuration"],
+        judges: &[Source::Vlans, Source::Interfaces, Source::Config],
         description: "Hosts are in a VLAN on this switch that none of its trunks carry, so they \
             can reach each other and nothing else. Only switches that have at least one trunk with \
             an explicit allowed list are examined.",
@@ -280,6 +305,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Info,
         needs: &["vlans", "interfaces", "running configuration"],
+        judges: &[Source::Vlans, Source::Interfaces, Source::Config],
         description: "A VLAN exists on the switch with no access port, no SVI and no trunk \
             carrying it. Tidiness, not a fault. A VLAN that any trunk allows is never reported — \
             it may be transiting for a switch further down.",
@@ -295,6 +321,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Info,
         needs: &["vlans"],
+        judges: &[Source::Vlans],
         description: "One VLAN id carries different names on different switches, which makes \
             every later search and every change risky. Default names (`default`, `VLAN0010`) and \
             differences of case, spaces, hyphens and underscores are not reported.",
@@ -309,6 +336,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L2,
         severity: Severity::High,
         needs: &["mac_table", "the previous collection of mac_table"],
+        judges: &[Source::MacTable],
         description: "Several MAC addresses in one VLAN moved between the same two ports between \
             two collections, which is what a bridging loop looks like. A single address moving is \
             not reported: that is a laptop changing desks or a wireless client roaming.",
@@ -324,6 +352,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L3,
         severity: Severity::Critical,
         needs: &["interfaces", "arp"],
+        judges: &[Source::Interfaces, Source::Arp],
         description: "The same address is configured on interfaces of two devices in the same \
             subnet, or two ARP tables collected minutes apart disagree about which MAC holds it. \
             First-hop redundancy (HSRP/VRRP/GLBP virtual addresses, their interfaces and their \
@@ -346,6 +375,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L3,
         severity: Severity::High,
         needs: &["interfaces", "neighbors (or the topology feature)"],
+        judges: LINKED,
         description: "Two interfaces on one link hold overlapping addresses with different prefix \
             lengths, so each thinks a different part of the network is local. Only ends with \
             exactly one address each are compared; secondary addressing is left alone.",
@@ -360,6 +390,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L3,
         severity: Severity::Medium,
         needs: INTERFACES,
+        judges: &[Source::Interfaces],
         description: "One device holds two interface addresses whose networks overlap without \
             being the same, which makes its own routing ambiguous. Host routes (/32, /31) and \
             loopbacks are excluded.",
@@ -374,6 +405,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::L3,
         severity: Severity::Low,
         needs: &["routes", "running configuration"],
+        judges: &[Source::Routes, Source::Config],
         description: "A device that routes has no 0.0.0.0/0, so anything it has no specific route \
             for is dropped. On a core device this is often deliberate (a default-free core) and is \
             reported as information only. Layer-2 switches, which use `ip default-gateway` rather \
@@ -390,6 +422,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Config,
         severity: Severity::High,
         needs: &["running configuration", "startup configuration"],
+        judges: CONFIG,
         description: "The device would come back after a power cut with a different configuration \
             from the one it is running. Lines that differ only because they are volatile — \
             timestamps, byte counts, the platform's own ignore patterns — do not count.",
@@ -406,6 +439,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Medium,
         needs: &["the configuration feature"],
+        judges: &[],
         description: "The newest backup that read the configuration of the device is older than \
             the threshold, or there is none at all — so there is nothing to compare against and \
             nothing to restore from.",
@@ -422,6 +456,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Config,
         severity: Severity::Medium,
         needs: &["configuration versions", "the changes feature"],
+        judges: CONFIG,
         description: "The running configuration changed between two stored versions, and no \
             Nocturne change was applied to that device around that time. Someone edited the device \
             directly; the diff is in the configuration feature.",
@@ -438,6 +473,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Security,
         severity: Severity::High,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "A VTY line accepts telnet, so passwords cross the network in clear text. \
             Read from `transport input` on each `line vty` block; a line that only accepts ssh (or \
             none) is fine.",
@@ -453,6 +489,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Security,
         severity: Severity::Medium,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "`ip http server` is on: an unencrypted management interface, usually left \
             over from the factory defaults. HTTPS (`ip http secure-server`) alone is not reported.",
         not_evaluated: "No stored configuration, or a grammar this check does not read.",
@@ -466,6 +503,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Security,
         severity: Severity::High,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "An SNMP community of `public` or `private` is configured — the first thing \
             anything scanning the network will try. A community that is write (`RW`) is worse and \
             is reported as critical.",
@@ -481,6 +519,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Security,
         severity: Severity::High,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "`enable password` (rather than `enable secret`), or a type 0/5/7 secret: \
             clear text and type 7 are trivially reversible and type 5 is brute-forced offline. \
             Type 8 and 9 are not reported.",
@@ -498,6 +537,7 @@ pub static CHECKS: &[Check] = &[
         // findings is how a list like this stops being read.
         severity: Severity::Low,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "No `access-class` on the VTY lines, so management is reachable from \
             anywhere that can route to the device.",
         not_evaluated: "No stored configuration, no `line vty` block, or a grammar this check \
@@ -512,6 +552,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Low,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "Without a time source, every log line and every certificate on the device \
             is suspect, and correlating an incident across devices stops working.",
         not_evaluated: "No stored configuration, or a grammar this check does not read.",
@@ -525,6 +566,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Low,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "The device keeps its log to itself, so whatever it says about a fault is \
             lost at the next reboot.",
         not_evaluated: "No stored configuration, or a grammar this check does not read.",
@@ -539,6 +581,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Hygiene,
         severity: Severity::Low,
         needs: &["facts"],
+        judges: &[Source::Facts],
         description: "Devices of the same model are not on the same software version; the ones in \
             the minority are listed against the majority. Divergent versions mean divergent bugs \
             and divergent syntax.",
@@ -554,6 +597,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Physical,
         severity: Severity::Medium,
         needs: &["facts", "the previous collection of facts"],
+        judges: &[Source::Facts],
         description: "Uptime went backwards between two collections, and the new uptime is short \
             enough that the restart happened between them. A counter that merely wrapped, or \
             uptime that went backwards by more than the time that passed, is not read as a reboot.",
@@ -568,6 +612,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Capacity,
         severity: Severity::Medium,
         needs: &["`cpu.pct` samples (monitoring)"],
+        judges: &[],
         description: "The processor stayed above the threshold for a long stretch, not for one \
             poll. A single spike while the device answers a `show tech` is not a finding.",
         not_evaluated: "No CPU samples for the device, the newest is older than the sustained \
@@ -582,6 +627,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Capacity,
         severity: Severity::Medium,
         needs: &["`mem.pct` samples (monitoring)"],
+        judges: &[],
         description: "Memory use stayed above the threshold. On most platforms this climbs and \
             never falls back until the device is restarted.",
         not_evaluated: "No memory samples for the device, the newest is older than the sustained \
@@ -596,6 +642,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Capacity,
         severity: Severity::High,
         needs: &["`temp.c` samples (monitoring)"],
+        judges: &[],
         description: "A sensor stayed above the threshold — a blocked intake, a dead fan, or a \
             cupboard that is not a comms room.",
         not_evaluated: "No temperature samples for the device, the newest is older than the \
@@ -611,6 +658,7 @@ pub static CHECKS: &[Check] = &[
         category: Category::Config,
         severity: Severity::Medium,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "An interface, or a class of another policy, references a policy-map that \
             the same configuration does not define, so the QoS it was meant to apply is not \
             there. Reads IOS-style MQC only: `service-policy input|output` under an interface \
@@ -638,6 +686,7 @@ pub static CHECKS: &[Check] = &[
         // this is true of most of their devices.
         severity: Severity::Info,
         needs: &["running configuration"],
+        judges: CONFIG,
         description: "A policy-map that no `service-policy` line anywhere in the configuration \
             names: left over, or written and never attached — in which case the QoS it describes \
             is not in effect. A child policy referenced from a class counts as used, as does any \
@@ -664,6 +713,7 @@ pub static CHECKS: &[Check] = &[
             "`qos.queue_drop_ps` samples (monitoring)",
             "`qos.drop_ps` samples where the device has no separate congestion counter",
         ],
+        judges: &[],
         description: "A class of a QoS policy kept dropping packets for most of a long stretch \
             that runs up to now, with its drop rate, the share of offered packets it lost and \
             the hour it is worst in. Where the device counts congestion (queue) drops apart, \

@@ -13,7 +13,9 @@ use nocturne_app::{AppError, AppResult};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
+use crate::catalogue;
 use crate::model::{Category, Insight, Severity, State};
+use crate::readings::{ReadAt, Reading};
 use crate::scan::Coverage;
 use crate::words;
 
@@ -31,8 +33,9 @@ CREATE TABLE IF NOT EXISTS insights (
     resolved_at     INTEGER,
     dismissed_until INTEGER,
     lab             INTEGER NOT NULL DEFAULT 0,
-    -- Consecutive scans in which the check was evaluated for the device and
-    -- did not find this problem. Two of them resolve it.
+    -- How often in a row the check looked at the device and did not find this
+    -- problem. Two resolve it, each from a reading of its own where the check
+    -- goes by what was collected (`insight_clean`).
     clean_scans     INTEGER NOT NULL DEFAULT 0,
     -- `,id,id,` of the devices at the other end, so a device's list finds the
     -- findings it is only half of.
@@ -51,6 +54,13 @@ CREATE TABLE IF NOT EXISTS insight_unjudged (
     -- When the reading was taken that first lacked the thing it is about.
     -- NULL while that is there, or nobody can say.
     missing_at INTEGER
+) WITHOUT ROWID;
+-- What the first scan without an open finding went by: when each document of
+-- it was read. The next look that counts is at later ones. No row for one that
+-- samples or log lines decide.
+CREATE TABLE IF NOT EXISTS insight_clean (
+    insight_id TEXT PRIMARY KEY,
+    reading    TEXT NOT NULL
 ) WITHOUT ROWID;
 -- The findings this feature has an alert out for. Kept apart from the
 -- findings, because the alert outlives them until somebody was told that it
@@ -79,8 +89,15 @@ CREATE TABLE IF NOT EXISTS insight_coverage (
 /// anything about.
 const UNJUDGED_FOR_MS: i64 = 7 * 86_400_000;
 
-/// Why a finding that was simply not there any more is over.
+/// Why a finding that was simply not there any more is over: one that goes by
+/// samples or log lines…
 const NOT_FOUND_AGAIN: &str = "two scans in a row looked and did not find it any more";
+/// …and one that goes by what was collected.
+const NOT_READ_AGAIN: &str = "two readings in a row did not show it any more";
+
+/// Why one that the last reading did not show is not over yet.
+const NOT_READ_SINCE: &str = "the last reading did not show it, and not everything that tells was \
+     read again since";
 
 pub(crate) fn init(store: &Store) -> AppResult<()> {
     store.with(|conn| conn.execute_batch(SCHEMA))
@@ -160,6 +177,8 @@ pub(crate) struct Outcome {
     pub nothing: BTreeMap<String, &'static str>,
     /// Insight ids of the subjects judged by themselves, on any device.
     pub judged: BTreeSet<String>,
+    /// Of those, the ones a log line decided, whatever the check goes by.
+    pub proven: BTreeSet<String>,
     /// Insight ids of the subjects the check could not judge on a device it
     /// otherwise decided for. Their findings are not counted clean either.
     pub undecided: BTreeSet<String>,
@@ -181,6 +200,8 @@ pub(crate) struct Scan<'a> {
     /// Every device it could have been about: what is not one of them any
     /// more leaves the coverage.
     pub known: &'a BTreeSet<String>,
+    /// When what the checks went by was read.
+    pub read_at: &'a ReadAt,
     pub outcomes: &'a [Outcome],
     /// Checks that were switched off or kept from running, whose earlier
     /// answers are about settings that may have changed since.
@@ -205,6 +226,43 @@ enum Fate {
     Unjudged(&'static str),
     Missing(i64),
     Over(String),
+}
+
+/// What a scan that looked and did not find it means for a finding. Scanning
+/// the same data again is not another look at the network, however often.
+fn clean(
+    conn: &Connection,
+    insight: &Insight,
+    reason: &'static str,
+    clean_scans: u32,
+    outcome: &Outcome,
+    scan: &Scan<'_>,
+) -> rusqlite::Result<Fate> {
+    let reading = reading_of(insight, outcome, scan);
+    if reading.is_empty() {
+        return Ok(if clean_scans >= 1 {
+            Fate::Over(reason.to_string())
+        } else {
+            Fate::Clean(reason)
+        });
+    }
+    // None as well where an older version counted the first: nobody knows
+    // what that one went by.
+    let Some(first) = first_without(conn, &insight.id)? else {
+        keep_first_without(conn, &insight.id, &reading)?;
+        return Ok(Fate::Clean(reason));
+    };
+    if !reading.is_after(&first) {
+        return Ok(Fate::Unjudged(NOT_READ_SINCE));
+    }
+    Ok(Fate::Over(
+        if reason == NOT_FOUND_AGAIN {
+            NOT_READ_AGAIN
+        } else {
+            reason
+        }
+        .to_string(),
+    ))
 }
 
 fn fate(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Fate {
@@ -243,6 +301,46 @@ fn fate(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Fate {
     )
 }
 
+/// What the verdict on a finding was reached from. Of a finding about two
+/// devices, both: a port that was read again proves nothing while what the far
+/// one was read to be is from before.
+fn reading_of(insight: &Insight, outcome: &Outcome, scan: &Scan<'_>) -> Reading {
+    let sources = match catalogue::get(outcome.check) {
+        Some(check) if !outcome.proven.contains(&insight.id) => check.judges,
+        _ => &[],
+    };
+    let related = insight.related.iter().map(|other| other.device_id.as_str());
+    let devices = std::iter::once(insight.device_id.as_str()).chain(related);
+    Reading::new(scan.read_at, sources, devices)
+}
+
+/// What the first scan without the finding went by, if that is known.
+fn first_without(conn: &Connection, id: &str) -> rusqlite::Result<Option<Reading>> {
+    let stored: Option<String> = conn
+        .prepare_cached("SELECT reading FROM insight_clean WHERE insight_id = ?1")?
+        .query_row(params![id], |row| row.get(0))
+        .optional()?;
+    Ok(stored.and_then(|text| serde_json::from_str(&text).ok()))
+}
+
+fn keep_first_without(conn: &Connection, id: &str, reading: &Reading) -> rusqlite::Result<()> {
+    let text = serde_json::to_string(reading)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+    conn.prepare_cached(
+        "INSERT INTO insight_clean (insight_id, reading) VALUES (?1, ?2)
+         ON CONFLICT (insight_id) DO UPDATE SET reading = excluded.reading",
+    )?
+    .execute(params![id, text])?;
+    Ok(())
+}
+
+/// It is there, or over: the next time it is not found is the first again.
+fn forget_first_without(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    conn.prepare_cached("DELETE FROM insight_clean WHERE insight_id = ?1")?
+        .execute(params![id])?;
+    Ok(())
+}
+
 fn end(
     conn: &Connection,
     insight: &mut Insight,
@@ -253,7 +351,9 @@ fn end(
     insight.state = State::Resolved;
     insight.resolved_at = Some(now);
     insight.ended = Some(why);
+    insight.not_found_at = None;
     judged(conn, &insight.id)?;
+    forget_first_without(conn, &insight.id)?;
     write(conn, insight, clean_scans)
 }
 
@@ -265,8 +365,8 @@ fn judged(conn: &Connection, id: &str) -> rusqlite::Result<()> {
 }
 
 /// Fold a scan's results into the ledger: new findings appear, findings seen
-/// again keep their identity and history, and findings that two consecutive
-/// evaluated scans did not see resolve.
+/// again keep their identity and history, and findings that two readings in a
+/// row did not show resolve.
 ///
 /// What a scan found, and the coverage it found it under, are stored together.
 ///
@@ -310,6 +410,7 @@ pub(crate) fn reconcile(
                 let mut insight = insight.clone();
                 insight.last_seen = now;
                 judged(tx, &insight.id)?;
+                forget_first_without(tx, &insight.id)?;
                 let Some(previous) = existing else {
                     insight.first_seen = now;
                     insight.occurrences = 1;
@@ -358,7 +459,10 @@ pub(crate) fn reconcile(
                 if found_ids.contains(insight.id.as_str()) {
                     continue;
                 }
-                let fate = fate(&insight, outcome, scan);
+                let mut fate = fate(&insight, outcome, scan);
+                if let Fate::Clean(reason) = fate {
+                    fate = clean(tx, &insight, reason, clean_scans, outcome, scan)?;
+                }
                 let missing_at = match fate {
                     Fate::Missing(at) => Some(at),
                     _ => None,
@@ -378,7 +482,9 @@ pub(crate) fn reconcile(
                             insight.dismiss_note = None;
                             insight.occurrences = insight.occurrences.saturating_add(1);
                         }
+                        insight.not_found_at = None;
                         judged(tx, &insight.id)?;
+                        forget_first_without(tx, &insight.id)?;
                         write(tx, &insight, 0)?;
                         if returning {
                             changed.opened.push(insight);
@@ -388,13 +494,10 @@ pub(crate) fn reconcile(
                         end(tx, &mut insight, now, why, 2)?;
                         changed.resolved.push(insight);
                     }
-                    Fate::Clean(why) if clean_scans >= 1 => {
-                        end(tx, &mut insight, now, why.to_string(), clean_scans + 1)?;
-                        changed.resolved.push(insight);
-                    }
                     Fate::Clean(_) => {
+                        insight.not_found_at = reading_of(&insight, outcome, scan).oldest();
                         judged(tx, &insight.id)?;
-                        write(tx, &insight, clean_scans + 1)?;
+                        write(tx, &insight, 1)?;
                     }
                     Fate::Missing(_) | Fate::Unjudged(_) => {
                         let reason = match fate {
@@ -591,6 +694,7 @@ pub(crate) fn save(store: &Store, insight: &Insight) -> AppResult<()> {
             State::Open => {
                 // And the week in which a scan may come to judge it.
                 judged(conn, &insight.id)?;
+                forget_first_without(conn, &insight.id)?;
                 0
             }
             _ => conn
@@ -823,6 +927,8 @@ pub(crate) fn forget_device(store: &Store, device_id: &str, now: i64) -> AppResu
         for sql in [
             "DELETE FROM insight_unjudged WHERE insight_id IN
                  (SELECT id FROM insights WHERE device_id = ?1)",
+            "DELETE FROM insight_clean WHERE insight_id IN
+                 (SELECT id FROM insights WHERE device_id = ?1)",
             "DELETE FROM insights WHERE device_id = ?1",
             "DELETE FROM insight_coverage WHERE device_id = ?1",
         ] {
@@ -981,6 +1087,7 @@ pub(crate) fn untell(store: &Store, id: &str) -> AppResult<()> {
 mod tests {
     use super::*;
     use crate::model::{Finding, Related};
+    use crate::readings::Source;
 
     fn insight(check: &'static str, device_id: &str, subject: &str, severity: Severity) -> Insight {
         let finding = Finding::new(check, device_id, subject, format!("{subject} is wrong"));
@@ -1027,6 +1134,7 @@ mod tests {
                 now,
                 targets: &set(targets),
                 known: &set(&["a", "b", "c"]),
+                read_at: &ReadAt::new(),
                 outcomes,
                 void: &[],
             },
@@ -1726,6 +1834,7 @@ mod tests {
                     now: 3_000,
                     targets: &set(&["a"]),
                     known: &set(&["a", "b"]),
+                    read_at: &ReadAt::new(),
                     outcomes: &[],
                     void,
                 },
@@ -1820,5 +1929,158 @@ mod tests {
         save(&store, &insight).unwrap();
         reconcile(&store, 4_000, &[outcome(false)]).unwrap();
         assert_eq!(get(&store, &found.id).unwrap().state, State::Open);
+    }
+
+    /// One scan of `a` and `b` that looks for what is wrong with a cable
+    /// between them, given when the interfaces of each were read.
+    fn looked(store: &Store, now: i64, read: [i64; 2], outcome: Outcome) -> Vec<String> {
+        let read_at: ReadAt = ["a", "b"]
+            .into_iter()
+            .zip(read)
+            .map(|(device_id, at)| (device_id.to_string(), [(Source::Interfaces, at)].into()))
+            .collect();
+        let outcome = Outcome {
+            check: "duplex_mismatch",
+            evaluated: set(&["a", "b"]),
+            ..outcome
+        };
+        let (changed, _) = super::reconcile(
+            store,
+            &Scan {
+                now,
+                targets: &set(&["a", "b"]),
+                known: &set(&["a", "b"]),
+                read_at: &read_at,
+                outcomes: &[outcome],
+                void: &[],
+            },
+            |_| coverage_at(now),
+        )
+        .unwrap();
+        changed
+            .resolved
+            .into_iter()
+            .map(|insight| insight.ended.expect("why it is over"))
+            .collect()
+    }
+
+    fn cable() -> Insight {
+        let mut found = insight("duplex_mismatch", "a", "Gi0/1", Severity::High);
+        found.related.push(Related {
+            device_id: "b".into(),
+            subject: "Gi0/2".into(),
+            device: "SW2".into(),
+        });
+        found
+    }
+
+    #[test]
+    fn a_finding_ends_with_the_second_reading_without_it_and_not_with_the_second_scan() {
+        let store = store();
+        let found = cable();
+        let seen = || Outcome {
+            found: vec![found.clone()],
+            ..Outcome::default()
+        };
+        let none = Outcome::default;
+        let waits = || get(&store, &found.id).unwrap().not_found_at;
+        looked(&store, 1_000, [900, 950], seen());
+        // However often the same data is scanned.
+        for now in [2_000, 3_000, 4_000] {
+            assert!(looked(&store, now, [1_900, 1_950], none()).is_empty());
+            assert_eq!(waits(), Some(1_900), "as of the older of the two");
+        }
+        // The near end was read again, and the far end is what it was.
+        assert!(looked(&store, 5_000, [4_900, 1_950], none()).is_empty());
+        assert!(looked(&store, 6_000, [5_900, 1_950], none()).is_empty());
+        assert_eq!(
+            looked(&store, 7_000, [5_900, 6_950], none()),
+            ["two readings in a row did not show it any more"]
+        );
+        assert_eq!(waits(), None);
+
+        // It is back, and what was read before that counts for nothing.
+        looked(&store, 8_000, [7_900, 7_900], seen());
+        assert!(looked(&store, 9_000, [8_900, 8_900], none()).is_empty());
+        looked(&store, 10_000, [9_900, 9_900], seen());
+        assert_eq!(waits(), None);
+        assert!(looked(&store, 11_000, [10_900, 10_900], none()).is_empty());
+        assert_eq!(
+            looked(&store, 12_000, [11_900, 11_900], none()).len(),
+            1,
+            "and now it is over"
+        );
+    }
+
+    #[test]
+    fn a_line_in_the_log_ends_a_finding_without_another_reading() {
+        let store = store();
+        let found = cable();
+        let proven = || Outcome {
+            judged: set(&[&found.id]),
+            proven: set(&[&found.id]),
+            ..Outcome::default()
+        };
+        let seen = Outcome {
+            found: vec![found.clone()],
+            ..Outcome::default()
+        };
+        looked(&store, 1_000, [900, 900], seen);
+        assert!(looked(&store, 2_000, [900, 900], proven()).is_empty());
+        assert_eq!(
+            looked(&store, 3_000, [900, 900], proven()),
+            ["two scans in a row looked and did not find it any more"]
+        );
+    }
+
+    #[test]
+    fn one_that_is_gone_from_a_device_nobody_reads_any_more_ends_after_a_week() {
+        let store = store();
+        let found = cable();
+        let seen = Outcome {
+            found: vec![found.clone()],
+            ..Outcome::default()
+        };
+        let day = 86_400_000;
+        looked(&store, day, [day, day], seen);
+        for now in [2, 3, 9] {
+            assert!(looked(&store, now * day, [2 * day, 2 * day], Outcome::default()).is_empty());
+        }
+        let ended = looked(&store, 10 * day, [2 * day, 2 * day], Outcome::default());
+        assert!(
+            ended[0].contains("the last reading did not show it"),
+            "{ended:?}"
+        );
+    }
+
+    /// The version before counted scans and did not write down what of.
+    #[test]
+    fn a_clean_scan_counted_before_an_update_is_not_the_first_of_two_readings() {
+        let store = store();
+        let found = cable();
+        store.with(|conn| write(conn, &found, 1)).unwrap();
+        assert!(looked(&store, 2_000, [1_900, 1_900], Outcome::default()).is_empty());
+        assert!(looked(&store, 3_000, [1_900, 1_900], Outcome::default()).is_empty());
+        assert_eq!(
+            looked(&store, 4_000, [3_900, 3_900], Outcome::default()).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn one_that_is_opened_again_by_hand_has_two_readings_before_it() {
+        let store = store();
+        let found = cable();
+        let seen = Outcome {
+            found: vec![found.clone()],
+            ..Outcome::default()
+        };
+        looked(&store, 1_000, [900, 900], seen);
+        looked(&store, 2_000, [1_900, 1_900], Outcome::default());
+        let mut reopened = get(&store, &found.id).unwrap();
+        reopened.not_found_at = None;
+        save(&store, &reopened).unwrap();
+        assert!(looked(&store, 3_000, [2_900, 2_900], Outcome::default()).is_empty());
+        assert_eq!(get(&store, &found.id).unwrap().not_found_at, Some(2_900));
     }
 }
