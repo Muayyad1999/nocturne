@@ -224,8 +224,15 @@ async fn read_and_pair(
     let mut hub = state.current(app).await?;
     let (mut failed, mut incomplete) = (Vec::new(), Vec::new());
     for device in &outcome.devices {
+        // Where one of the two reads worked the job did not fail for the
+        // device. It fails as a whole when it did for every one of them.
+        let level = if device.error.is_some() {
+            "error"
+        } else {
+            "warn"
+        };
         let entry = |why: &str| {
-            ctx.device(&device.device_id, "warn", why);
+            ctx.device(&device.device_id, level, why);
             json!({"device_id": device.device_id, "name": device.name, "error": why})
         };
         if let Some(why) = device.said("partial") {
@@ -236,10 +243,12 @@ async fn read_and_pair(
             hub.failed(&device.device_id, failure);
         }
         if device.reads_no_radios() {
+            let why = "it turned out to be of no type whose radios are read";
+            ctx.skipped(&device.device_id, why);
             skipped.push(Skipped {
                 device_id: device.device_id.clone(),
                 name: device.name.clone(),
-                why: "it turned out to be of no type whose radios are read",
+                why,
             });
         }
     }
@@ -247,7 +256,7 @@ async fn read_and_pair(
     for id in asked.iter().filter(|id| !told.contains(id)) {
         let name = hub.air.device(id).map(|device| device.name.as_str());
         let why = format!("it was not read: {STOPPED}");
-        ctx.device(id, "warn", &why);
+        ctx.device(id, "error", &why);
         failed.push(json!({"device_id": id, "name": name.unwrap_or(id), "error": why}));
     }
     hub.look_again(app)?;

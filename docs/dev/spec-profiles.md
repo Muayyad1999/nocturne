@@ -329,9 +329,9 @@ Every non-abstract profile fills, as far as the platform allows:
   Dangerous`, a line is as bad as its worst command, and both lists are
   tested before `read_only`, dangerous first: a command on the disruptive and
   the read-only list is disruptive. Its `reason` is the command followed by
-  `policy::DISRUPTIVE_REFUSAL` ("takes the radio off the air; it can only be
-  run as a survey, from Monitoring → Radio links"), which is what a refusal
-  of one says in place of "go through a change".
+  `policy::DISRUPTIVE_REFUSAL` ("takes the radio off the air while it
+  runs, and everything behind it; Nocturne does not do that in this version"),
+  which is what a refusal of one says in place of "go through a change".
 * `collect`: as many kinds as the platform exposes — `facts`, `interfaces`
   (state, description, MAC, MTU, speed/duplex, IPs, VLAN/mode where
   applicable, counters), `neighbors` (LLDP and the vendor protocol — CDP,

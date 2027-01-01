@@ -260,6 +260,8 @@ async fn a_device_that_cannot_be_reached_is_said_to_have_failed_and_not_to_have_
         json!({"device_ids": [gone["id"], lab.id("TOWER")]}),
     )
     .await;
+    assert_eq!(job.state, JobState::Succeeded, "the tower was read");
+    assert_eq!(json!(job.failed), json!([gone["id"]]));
     let result = job.result.expect("a result");
     assert_eq!(result["asked"], 2);
     assert_eq!(result["failed"][0]["name"], "GONE");
@@ -275,6 +277,8 @@ async fn a_device_that_cannot_be_reached_is_said_to_have_failed_and_not_to_have_
     // Asked alone, it makes the whole reading one that failed. What came of
     // it is kept all the same.
     let alone = refresh(&lab.app, json!({"device_ids": [gone["id"]]})).await;
+    assert_eq!(alone.state, JobState::Failed);
+    assert_eq!(json!(alone.error), result["failed"][0]["error"]);
     let alone = alone.result.expect("a result, and not only that it failed");
     assert_eq!(alone["failed"], result["failed"]);
 
@@ -554,6 +558,40 @@ async fn a_reading_that_somebody_stopped_is_not_passed_off_as_one_that_worked() 
         job.error.as_deref(),
         Some("the radios were not read: the reading was stopped before it was done")
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refresh_that_worked_for_no_radio_has_failed() {
+    let lab = network().await;
+    // They let us in and know neither command.
+    for name in ["TOWER", "HOUSE"] {
+        lab.fake(name).with(|state| {
+            state.outputs.remove("show radios");
+            state.outputs.remove("show radio peers");
+        });
+    }
+    let job = refresh(&lab.app, json!({})).await;
+    assert_eq!(
+        (job.state, job.error.as_deref()),
+        (JobState::Failed, Some("all 2 failed"))
+    );
+    let result = job.result.expect("what came of each is kept");
+    assert_eq!(result["failed"].as_array().map(Vec::len), Some(2));
+
+    // One that turns out to have no radios did not make it work either.
+    let new = json!({"name": "NEW", "profile": "", "credential_id": lab.credential_id,
+                     "lab": {"lab_id": "testlab", "node": "SWITCH"}});
+    call(&lab.app, "devices.create", new).await;
+    let job = refresh(&lab.app, json!({"device_ids": ["TOWER", "NEW"]})).await;
+    assert_eq!(job.state, JobState::Failed, "{job:?}");
+
+    // With one of the two kinds read, something was.
+    answers(&lab, "TOWER", &[master("wlan1", A)], &[]);
+    lab.fake("TOWER").with(|state| {
+        state.outputs.remove("show radio peers");
+    });
+    let job = refresh(&lab.app, json!({"device_ids": ["TOWER"]})).await;
+    assert_eq!((job.state, job.failed), (JobState::Succeeded, vec![]));
 }
 
 /// A connector that breaks down, and the reading with it.

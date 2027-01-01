@@ -333,7 +333,7 @@ test.describe('Terminal', () => {
     const ran = () => engine.device.executed.filter((line) => /^(?:radio|reload)\b/.test(line));
     const sheet = page.getByRole('dialog', { name: /Paste into AP1-RADIO/ });
     const survey =
-      '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links';
+      '`radio scan wlan1` takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version';
 
     // One line of every class: each has its own word, and the worst is the
     // one the sheet talks about.

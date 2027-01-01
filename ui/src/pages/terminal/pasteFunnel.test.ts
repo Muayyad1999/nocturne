@@ -112,7 +112,7 @@ describe('PasteFunnel', () => {
     const survey: TerminalLineClass = {
       line: 'radio scan wlan1',
       class: 'disruptive',
-      reason: '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+      reason: '`radio scan wlan1` takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version',
     };
     const { funnel, sent, asked, answer } = world({ classify: async () => [survey] });
 

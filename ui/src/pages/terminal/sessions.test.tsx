@@ -262,7 +262,7 @@ describe('a screen that lends a terminal without a paste sheet of its own', () =
     const reasons: Partial<Record<TerminalLineClass['class'], string>> = {
       change: "`radio set wlan1` is not on this platform's read-only list",
       disruptive:
-        '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+        '`radio scan wlan1` takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version',
       dangerous: '`reload` can take the device, its configuration or its software away',
     };
     const asked = async (cls: TerminalLineClass['class']) => {

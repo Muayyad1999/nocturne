@@ -395,8 +395,11 @@ pairs again. Cancelling it cancels the reading. Its result:
 many there are. `failed` are reads that did not work; they are kept as the
 state of that device's coverage until a later read answers them. A device the
 reading did not come to, because somebody stopped it, is among them as well,
-and its coverage stays what it was: it has not failed. When nothing at all
-was read the job fails. `incomplete` are reads that worked and left rows out.
+and its coverage stays what it was: it has not failed. The job ends as
+`failed` when it worked for no device, with its result where there is one: also
+when the devices it did not fail for turned out to have no radios it can read.
+A device of which one of the two kinds could be read is in `failed`, and the
+job has not failed for it. `incomplete` are reads that worked and left rows out.
 `skipped` are devices that were named and whose radios there is no way to
 read: they are not asked, or nobody knew what they are and that is what
 asking has shown. When none can be asked it is refused.

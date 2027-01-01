@@ -59,7 +59,7 @@ async fn the_assistants_device_tool_refuses_a_survey_with_the_survey_words() {
             "run_commands",
             json!({"devices": ["AP1"], "commands": ["radio print", "radio scan wlan1"]}),
         ),
-        Step::text("That is a survey: start it from Monitoring → Radio links."),
+        Step::text("That would take the radio off the air, so I did not run it."),
     ]);
     let turn = harness.send("who else is on this channel?").await;
     assert_eq!(turn.stop(), "end", "{:#?}", turn.kinds());

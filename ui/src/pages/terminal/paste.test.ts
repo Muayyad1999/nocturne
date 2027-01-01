@@ -30,7 +30,7 @@ const CONF_T = line('conf t', 'change', "`conf t` is not on this platform's read
 const SURVEY = line(
   'radio scan wlan1',
   'disruptive',
-  '`radio scan wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links',
+  '`radio scan wlan1` takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version',
 );
 const RELOAD = line('reload', 'dangerous', '`reload` can take the device, its configuration or its software away');
 

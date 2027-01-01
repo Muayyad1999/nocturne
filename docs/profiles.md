@@ -477,7 +477,8 @@ a disruptive command: collectors, detection probes, the assistant, schedules
 and playbooks refuse it as they refuse any command that is not read-only, and
 a profile whose `collect` step or detection probe runs one is refused when
 it is loaded. The reason its classification gives is that it takes the
-radio off the air and can only be run as a survey. List every command that takes the
+radio off the air, and everything behind it, and that Nocturne does not do that
+in this version. List every command that takes the
 device off the air, including those the vendor says nothing about: a command
 left off the list is taken for whatever `read_only` makes of it.
 

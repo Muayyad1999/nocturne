@@ -920,7 +920,13 @@ describe('reading the two radios again', () => {
       { device_id: 'd-tower-b', name: 'TOWER-B', error: 'no route to it' },
     ];
     await end({ result: { asked: 2, failed, made: [] } });
-    expect(said()).toEqual([['warning', '2 devices could not be read', 'The first: TOWER-A: the session timed out after 10 s']]);
+    const first = 'The first: TOWER-A: the session timed out after 10 s';
+    expect(said()).toEqual([['warning', '2 devices could not be read', first]]);
+    // A reading that worked for none is a job that failed, which says how many and not why.
+    await press('Read again…');
+    await press('Read now');
+    await end({ state: 'failed', error: 'all 2 failed', result: { asked: 2, failed, made: [] } });
+    expect(said().at(-1)).toEqual(['error', 'The radios could not be read again', first]);
   });
 
   it('says which of them was not asked, and why', async () => {

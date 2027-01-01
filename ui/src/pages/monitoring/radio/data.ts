@@ -379,11 +379,13 @@ function tell(job: Job): void {
     toast.info('Reading the radios was cancelled');
     return;
   }
+  const { failed, incomplete, skipped, made } = (job.result ?? {}) as Partial<RadioRefreshResult>;
   if (job.state === 'failed') {
-    toast.error('The radios could not be read again', { description: job.error ? airText(job.error) : undefined });
+    // Of several devices the job says only how many failed, and not why.
+    const why = failed?.length ? theFirst(failed) : job.error ? airText(job.error) : undefined;
+    toast.error('The radios could not be read again', { description: why });
     return;
   }
-  const { failed, incomplete, skipped, made } = (job.result ?? {}) as Partial<RadioRefreshResult>;
   if (failed?.length) {
     toast.warning(`${plural(failed.length, 'device')} could not be read`, { description: theFirst(failed) });
     return;

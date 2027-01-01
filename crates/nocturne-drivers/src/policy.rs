@@ -36,8 +36,7 @@ pub enum CommandClass {
 /// What follows a disruptive command's name wherever it is refused
 /// (`` `<command>` takes the radio off the air; … ``). The usual advice, to go
 /// through a change, is wrong for a command no change can carry.
-pub const DISRUPTIVE_REFUSAL: &str =
-    "takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links";
+pub const DISRUPTIVE_REFUSAL: &str = "takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Classification {
@@ -693,7 +692,7 @@ policy:
         // specification gives them.
         assert_eq!(
             verdict.reason,
-            "`/interface wireless align monitor wlan1` takes the radio off the air; it can only be run as a survey, from Monitoring → Radio links"
+            "`/interface wireless align monitor wlan1` takes the radio off the air while it runs, and everything behind it; Nocturne does not do that in this version"
         );
         assert_eq!(verdict.reason, format!("`{survey}` {DISRUPTIVE_REFUSAL}"));
         assert!(!policy.is_read_only(survey));
