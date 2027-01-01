@@ -53,7 +53,7 @@
   xmlns:tnsaxis="http://www.axis.com/2009/event/topics">
   <SOAP-ENV:Body>
     <trp:GetReplayUriResponse>
-      <trp:Uri>rtsp://192.168.1.136/onvif-media/record/play.amp?onvifreplayid=SD_DISK_20200422_132655_67086B52&amp;onvifreplayext=1&amp;streamtype=unicast&amp;session_timeout=30</trp:Uri>
+      <trp:Uri>rtsp://192.168.1.136/onvif-media/record/play.amp?onvifreplayid=SD_DISK_00000000_000000_00000000&amp;onvifreplayext=1&amp;streamtype=unicast&amp;session_timeout=30</trp:Uri>
     </trp:GetReplayUriResponse>
   </SOAP-ENV:Body>
 </SOAP-ENV:Envelope>

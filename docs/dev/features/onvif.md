@@ -78,10 +78,20 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
   there is anything that could be sent. A reader cannot even write a change.
 * **The clock first.** A token holds the camera's time. It is read before the
   first login, again after five minutes, and when a login is refused although the
-  clock has moved since: then the answer is `ClockMoved` and not "wrong password".
+  clock has moved since: then the answer is `ClockMoved` and not "wrong password",
+  for every question that was on its way with the old time.
 * **Digest or token, never both**, and never a second login. After one refusal
   nothing is signed until `try_again`: cameras lock the account for everybody.
   Three questions that start together are one try.
+* **A refusal after the login had worked** is either a changed password or
+  something this account may not do. One question it was let in for before tells
+  the two apart, once for all that were refused together, and meanwhile nothing
+  new is signed. What may not be done is remembered by operation and by the lens,
+  stream or recording it was about: an account for the gate keeps the gate. When
+  the question that tells gets no answer, nobody knows, and the refusal comes back
+  as the device said it; a second one in a row ends the signing.
+* **A new `Device` knows nothing of a refused login.** Whoever makes one for every
+  question keeps the refusal himself, by device and login.
 * **A device leads only to itself.** Every address it names is compared with the
   ones it is known by (`Reached::host`, `Reached::also`) and then *not used*: path
   and port are taken, the host is ours. Anything else is `Failure::Elsewhere`, and
@@ -98,7 +108,12 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
 * **Address and gateway**: name servers first; the gateway before the address when
   it lies in the old network, proven by reading before the address is sent; else
   the address, then the gateway from there. Refused when this computer is not in
-  the new network.
+  the new network, and when the gateway is to go that carries our own questions.
+  A camera that leaves DHCP is sent its gateway too: the one it names may be the
+  DHCP server's.
+* **The port of HTTP or HTTPS, and the address, are two changes.** After either the
+  device is somewhere else, and the other could not be sent. The list of who may
+  talk to it goes out before a new port.
 * **Every move carries its end**, a whole number of seconds, ten at most. Every
   axis the dome has is in the order: one that is left out goes on turning. The
   focus has no such end in the standard, so its stop comes with its start (`Run`).
@@ -116,7 +131,7 @@ words of a reading (`Failure::word`). `Reading<T>` holds either.
 | an answer | 4 MiB, 200,000 elements, 32 levels, 64 KiB a text, 512 attributes | a recorder of 256 channels needs a little over 3 MB and 85,000 elements; the deepest honest answer known has 12 levels |
 | its head | 64 KiB, 8 times "wait" | honest ones have a few hundred bytes |
 | a document type | refused | the only way to make a small document large |
-| a search | 20,000 results, 12 empty answers in a row | a busy day has a few thousand stretches; `Search::whole` says when there may be more |
+| a search | 20,000 results, 12 empty answers in a row, two minutes | a busy day has a few thousand stretches, and somebody waits for it; `Search::whole` says when there may be more |
 | one argument | 1,024 signs | a name, a mark, an address; whole objects are not arguments in this sense |
 
 Everything that reads a stranger's bytes is broken on purpose in every test run,
