@@ -668,8 +668,10 @@ never the record:
   raise, any later evaluation that still finds the condition, whether or
   not it counts as a new sighting, or the scheduler's pass below) while it
   is still `firing`, no window covers its device and it is not snoozed;
-  `notified_at` records when. An outage that starts inside a window and
-  outlasts it is therefore announced at the first look after the window
+  `notified_at` records when: the moment the notice went out, not the one at
+  which the poll behind it set out, which for a slow device is minutes
+  earlier (and where `started_at` is). An outage that starts inside a window
+  and outlasts it is therefore announced at the first look after the window
   closes — once. For a check rule that is the device's next poll or the
   next run of any of its checks, not the check's own next run, which can be
   an hour or a day away. Deleting a window or cancelling a snooze has the
@@ -1095,6 +1097,7 @@ for a rule that names only a webhook, an alert raised for nobody, or a lab
 alert until `notify_for_lab` is on; only the screen channels on an alert's
 own list; screens given when a window's end lets the notice out, at a
 sighting and at the scheduler's pass, from the channels as they are then;
+a notice dated when it goes out, minutes after a slow poll set out;
 `screens` unchanged by later edits of the rule and the channels and by a
 later severity, and the resolved notice marking the same channels; none for
 an alert announced before screen channels existed; the alerts about a
