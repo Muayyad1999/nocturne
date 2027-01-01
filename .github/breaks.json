@@ -1,0 +1,142 @@
+[
+ {
+  "name": "a device entered twice counts as two devices",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "self.0.get(device_id).map_or(device_id, String::as_str)",
+  "new": "device_id",
+  "test": "cargo test -p nocturne-ipam --test holders a_device_that_was_entered_twice"
+ },
+ {
+  "name": "a configured-twice clash is found with one device",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "if devices_of(configured) < 2 {",
+  "new": "if devices_of(configured) < 3 {",
+  "test": "cargo test -p nocturne-ipam --test reconcile one_address_configured_on_two_switches"
+ },
+ {
+  "name": "one hand-over already is a conflict",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "        let Some(before) = table[..at].iter().rposition(|(_, of)| of == who) else {\n            continue;\n        };",
+  "new": "        let Some(before) = at.checked_sub(1) else {\n            continue;\n        };\n        if before == 0 && table[before].1 != *who {\n            return Some(Back {\n                who: who.clone(),\n                between: table[before].1.clone(),\n                at: back.first_seen,\n                quiet_ms: window,\n            });\n        }",
+  "test": "cargo test -p nocturne-ipam --test holders one_hand_over"
+ },
+ {
+  "name": "a quarrel never ends",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": "if newest - back.first_seen <= quiet_ms {",
+  "new": "if newest - back.first_seen <= i64::MAX {",
+  "test": "cargo test -p nocturne-ipam --test holders a_quarrel_that_has_been_quiet"
+ },
+ {
+  "name": "a lab's device is taken for one of the real network",
+  "file": "crates/nocturne-ipam/src/collected.rs",
+  "old": "        Some(lab) => Some(lab.lab_id.clone()),\n        // A sim",
+  "new": "        Some(_) => None,\n        // A sim",
+  "test": "cargo test -p nocturne-ipam --lib a_simulated_device_is_never"
+ },
+ {
+  "name": "two press the button, two jobs run",
+  "file": "crates/nocturne-ipam/src/reread.rs",
+  "old": "if let Some(job) = at_it.iter().find(|job| job.device_ids == asked) {",
+  "new": "if let Some(job) = at_it.iter().find(|job| job.device_ids != asked) {",
+  "test": "cargo test -p nocturne-ipam --test reread a_second_press"
+ },
+ {
+  "name": "a silent device counts as one that answered",
+  "file": "crates/nocturne-ipam/src/reread.rs",
+  "old": "Answer::Nothing(reason) => result.not_answered.push(outcome(reason)),",
+  "new": "Answer::Nothing(_) => result.answered += 1,",
+  "test": "cargo test -p nocturne-ipam --test reread the_devices_are_really_read"
+ },
+ {
+  "name": "a stopped lab is not told from a running one",
+  "file": "crates/nocturne-ipam/src/reread.rs",
+  "old": "&& running.get(&lab.lab_id) == Some(&false)",
+  "new": "&& running.get(&lab.lab_id).is_none()",
+  "test": "cargo test -p nocturne-ipam --test reread a_device_of_a_lab_that_is_stopped"
+ },
+ {
+  "name": "nobody looking is told as nobody there",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "if blind.is_none() && of_hosts.iter().any(covers) {",
+  "new": "if blind.is_none() || of_hosts.iter().any(covers) {",
+  "test": "cargo test -p nocturne-ipam --test holders a_night_without_a_reading"
+ },
+ {
+  "name": "between two readings is told as the one before",
+  "file": "crates/nocturne-ipam/src/history.rs",
+  "old": "answer.state = State::Changing;",
+  "new": "answer.state = State::Held;",
+  "test": "cargo test -p nocturne-ipam --test holders who_had_it_at_that_moment"
+ },
+ {
+  "name": "what a configuration speaks for is offered as free",
+  "file": "crates/nocturne-ipam/src/addresses.rs",
+  "old": "runs.push((from, to, \"taken\"));",
+  "new": "let _ = (from, to);",
+  "test": "cargo test -p nocturne-ipam --test taken the_address_two_routers_share"
+ },
+ {
+  "name": "a shut interface counts as one that answers",
+  "file": "crates/nocturne-ipam/src/model.rs",
+  "old": "self.kind == ObservationKind::Interface && self.admin_up == Some(false)",
+  "new": "self.kind == ObservationKind::Arp && self.admin_up == Some(false)",
+  "test": "cargo test -p nocturne-ipam --test taken an_interface_that_is_shut_down"
+ },
+ {
+  "name": "a deleted lab takes the documented blocks along",
+  "file": "crates/nocturne-ipam/src/labs.rs",
+  "old": "if block.source == Source::Discovered {",
+  "new": "if block.source == Source::Discovered || block.site.is_some() {",
+  "test": "cargo test -p nocturne-ipam --test taken a_lab_that_is_deleted"
+ },
+ {
+  "name": "a lab nobody can ask about is swept away",
+  "file": "crates/nocturne-ipam/src/labs.rs",
+  "old": "    let Some(there) = look(app).await else {\n        return Ok(Vec::new());\n    };",
+  "new": "    let there = look(app).await.unwrap_or_default();",
+  "test": "cargo test -p nocturne-ipam --test taken a_lab_that_is_there_or_that"
+ },
+ {
+  "name": "the alert is raised although Insights spoke",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": "if insights_said_it(app, conflict).await {",
+  "new": "if insights_said_it(app, conflict).await && conflict.id.is_empty() {",
+  "test": "cargo test -p nocturne-ipam --test holders nobody_hears_of_a_conflict_twice"
+ },
+ {
+  "name": "the alert is not cleared when it is over",
+  "file": "crates/nocturne-ipam/src/alerts.rs",
+  "old": ".rpc(\"alerts.clear\", json!({\"dedup_key\": told.id, \"note\": note}))",
+  "new": ".rpc(\"alerts.clear\", json!({\"dedup_key\": told.ip, \"note\": note}))",
+  "test": "cargo test -p nocturne-ipam --test holders a_conflict_raises_one_alert"
+ },
+ {
+  "name": "put aside stays although a third one came",
+  "file": "crates/nocturne-ipam/src/conflicts.rs",
+  "old": ".filter(|aside| parties(conflict).is_subset(&aside.parties))",
+  "new": ".filter(|aside| !aside.parties.is_empty())",
+  "test": "cargo test -p nocturne-ipam --test holders a_third_holder_brings"
+ },
+ {
+  "name": "the screen: both entries of one device are no links",
+  "file": "ui/src/pages/ipam/Conflicts.tsx",
+  "old": "devicePath(side.device_id)",
+  "new": "devicePath(side.device ?? '')",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/Conflicts.test.tsx"
+ },
+ {
+  "name": "the screen: a reading with silent devices is told as a whole one",
+  "file": "ui/src/pages/ipam/reread.ts",
+  "old": "result.answered < result.asked ? 'warn' : 'ok'",
+  "new": "result.answered < result.asked ? 'ok' : 'ok'",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/reread.test.ts"
+ },
+ {
+  "name": "the screen: put aside does not say by whom",
+  "file": "ui/src/pages/ipam/put-aside.ts",
+  "old": "${aside.by ? ` by ${aside.by}` : ''}",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/ipam/put-aside.test.ts"
+ }
+]
