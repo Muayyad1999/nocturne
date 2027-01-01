@@ -478,7 +478,8 @@ describe('what cannot be saved', () => {
     expect(placeText('SW-02')).toBe('HQ / Building B');
   });
 
-  it('goes into the building that was made with the others, and makes it again once that was taken back', async () => {
+  /** Two switches into a new building, of which the second has to stay; saved. */
+  const saveHalf = async () => {
     judge = (op) =>
       op.op === 'gear.put' && op.ref === 'gear:dev:2' ? [{ level: 'stop', code: 'lab_in_real', text: 'SW-02 is of a lab.' }] : [];
     const answer = backend.rpc.getMockImplementation();
@@ -498,7 +499,10 @@ describe('what cannot be saved', () => {
     await settle();
     await settle();
     expect(saves()[0]?.ops?.map((op) => op.op)).toEqual(['place.save', 'gear.put']);
+  };
 
+  it('goes into the building that was made with the others, and makes it again once that was taken back', async () => {
+    await saveHalf();
     // The row that had to stay goes into that building, and makes no second one.
     judge = () => [];
     await checked();
@@ -514,6 +518,24 @@ describe('what cannot be saved', () => {
     click(button(/^Save/));
     await settle();
     expect(saves()[1]?.ops?.map((op) => op.op)).toEqual(['place.save', 'gear.put', 'gear.put']);
+  });
+
+  it('makes that building again too where it comes back on the sheet after the building went', async () => {
+    await saveHalf();
+    judge = () => [];
+    await checked();
+    click(button(/^Save/));
+    await settle();
+    expect(saves()[1]?.ops).toEqual([{ op: 'gear.put', ref: 'gear:dev:2', place: 'place:d' }]);
+
+    act(() => useToasts.getState().toasts.at(-1)?.action?.onSelect());
+    await settle();
+    await settle();
+    await checked();
+    expect(placeText('SW-02')).toBe('HQ / Building D');
+    click(button(/^Save/));
+    await settle();
+    expect(saves()[2]?.ops?.map((op) => op.op)).toEqual(['place.save', 'gear.put']);
   });
 
   it('says so when only the list of those without a place could not be read', async () => {
