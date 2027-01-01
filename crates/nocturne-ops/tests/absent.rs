@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 /// Everything ops would gather from if it were there.
-const GATHERED_FROM: [&str; 11] = [
+const GATHERED_FROM: [&str; 14] = [
     "alerts.list",
     "alerts.get",
     "alerts.summary",
@@ -22,9 +22,12 @@ const GATHERED_FROM: [&str; 11] = [
     "compliance.results",
     "insights.list",
     "config.devices",
+    "config.changes",
     "config.search",
     "ipam.search",
     "logs.query",
+    "maintenance.list",
+    "topology.get",
 ];
 
 #[tokio::test]
@@ -58,8 +61,13 @@ async fn none_of_the_features_ops_gathers_from_are_in_this_build() {
         "handover.save",
         "handover.list",
         "handover.get",
+        "handover.take_over",
+        "handover.give_back",
         "handover.delete",
         "handover.export",
+        "ops.log.add",
+        "ops.log.list",
+        "ops.log.delete",
         "reports.kinds",
         "reports.generate",
         "reports.save",
@@ -212,9 +220,13 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
     )
     .await;
     assert_eq!(handover["incidents"]["opened"].as_array().unwrap().len(), 1);
-    for absent in ["alerts", "changes", "backups"] {
+    for absent in ["alerts", "planned", "changes", "backups"] {
         assert_eq!(handover[absent], Value::Null, "{absent}");
     }
+    assert!(
+        handover["happened"].is_array(),
+        "what went down is known from the samples, with or without a map"
+    );
     assert!(
         handover["devices"].is_object(),
         "the core knows its devices"
@@ -227,7 +239,7 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
         .iter()
         .map(|entry| entry["section"].as_str().unwrap())
         .collect();
-    assert_eq!(reasons, ["alerts", "changes", "backups"]);
+    assert_eq!(reasons, ["alerts", "planned", "changes", "backups"]);
     let saved = rpc(
         app,
         "handover.save",
@@ -318,7 +330,16 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
     assert_eq!(found["notes"].as_array().unwrap().len(), 1);
     assert!(found["devices"].is_array());
     assert!(found["incidents"].is_array());
-    for absent in ["changes", "config", "addresses", "logs", "location"] {
+    assert!(found["handovers"].is_array());
+    for absent in [
+        "alerts",
+        "windows",
+        "changes",
+        "config",
+        "addresses",
+        "logs",
+        "location",
+    ] {
         assert_eq!(found[absent], Value::Null, "{absent}");
     }
     let partial: Vec<&str> = found["partial"]
@@ -329,7 +350,14 @@ async fn the_whole_surface_answers_without_a_single_other_feature() {
         .collect();
     assert_eq!(
         partial,
-        ["changes", "config", "addresses", "logs"],
+        [
+            "alerts",
+            "windows",
+            "changes",
+            "config",
+            "addresses",
+            "logs"
+        ],
         "every source that was not there is named"
     );
     assert!(

@@ -3,17 +3,18 @@ import type { DeviceRow } from '@/api/types/core';
 import type { Overview } from '@/api/types/ops';
 import {
   ACTIVITY_WORD,
-  sitesLine,
+  REASON_HEADLINE,
+  STALE_AFTER_MS,
   activityLink,
   coveragePct,
+  failedJobs,
   floorText,
   freshness,
   jobProgress,
   needsAttention,
   readPart,
-  REASON_HEADLINE,
   severityRank,
-  STALE_AFTER_MS,
+  sitesLine,
   tiles,
   worstSeverity,
 } from './overview';
@@ -24,11 +25,12 @@ function quiet(over: Partial<Overview> = {}): Overview {
     devices: { total: 4, up: 4, down: 0, unknown: 0, lab: 0, by_site: [] },
     alerts: { open: 0, by_severity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, newest: [], truncated: false, from: 'alerts.summary' },
     changes: { awaiting_approval: 0, applying: 0, applied_24h: 0, failed_24h: 0, recent: [], truncated: false },
-    backups: { devices_with_backup: 4, devices_without: 0, changed_24h: 0, oldest_backup_at: 1_000, from: 'store.configs' },
+    backups: { devices_with_backup: 4, devices_without: 0, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 1_000, from: 'store.configs' },
     compliance: { score_pct: 100, failing_devices: 0, failing_findings: 0, run_at: 2_000, truncated: false },
     insights: { open: 0, top: [], truncated: false },
     jobs: { running: [], failed_24h: 0 },
     incidents: { open: 0, mitigated: 0, unresolved: 0, by_severity: { sev1: 0, sev2: 0, sev3: 0, sev4: 0 }, newest: [] },
+    handover: { waiting: null },
     activity: [],
     unavailable: [],
     generated_at: 10_000,
@@ -291,6 +293,58 @@ describe('needsAttention', () => {
     expect(needsAttention({ overview: quiet(), devices: [] })).toEqual([]);
   });
 
+  it('puts the handover nobody has taken over before everything else, and leads to it', () => {
+    const at = (hour: number, minute: number) => new Date(2026, 11, 25, hour, minute).getTime();
+    const waiting = {
+      id: 'h1',
+      author: 'Hasan',
+      period: { since: at(0, 0), until: at(4, 9) },
+      waiting: true,
+      unavailable: [],
+      has_notes: true,
+      created_at: at(4, 10),
+      updated_at: at(4, 10),
+    };
+    const dark = quiet({
+      // A night with more than the list can hold.
+      incidents: {
+        open: 14,
+        mitigated: 0,
+        unresolved: 14,
+        by_severity: { sev1: 14, sev2: 0, sev3: 0, sev4: 0 },
+        newest: Array.from({ length: 14 }, (_, index) => ({
+          id: `i${index}`,
+          title: 'Building B dark',
+          severity: 'sev1' as const,
+          state: 'open' as const,
+          started_at: at(5, index),
+          assignee: '',
+          device_ids: [],
+          devices: [],
+          alert_ids: [],
+          change_ids: [],
+          summary: '',
+          entries: 1,
+          open_follow_ups: 0,
+          gaps: 0,
+          updated_at: at(5, index),
+        })),
+      },
+      handover: { waiting },
+    });
+    const [first, second] = needsAttention({ overview: dark, devices: [] });
+    expect(first?.title).toMatch(/^Handover from Hasan, .*04:10: nobody has taken over yet$/);
+    expect(first?.action).toEqual({ label: 'Read it', to: '/ops/handover?saved=h1' });
+    // The incident itself, not the list it is in.
+    expect(second?.action?.to).toBe('/ops/incidents?incident=i13');
+
+    // It goes with the name of whoever took over, and an engine of an earlier
+    // version says nothing about it at all.
+    expect(needsAttention({ overview: quiet(), devices: [] })).toEqual([]);
+    const { handover: _none, ...before } = quiet();
+    expect(needsAttention({ overview: before as Overview, devices: [] })).toEqual([]);
+  });
+
   it('ranks an incident above a dead device above an alert', () => {
     const rows = needsAttention({
       overview: quiet({
@@ -457,20 +511,49 @@ describe('needsAttention', () => {
   it('leaves "never backed up" to the tile, which says it in the same words', () => {
     const rows = needsAttention({
       overview: quiet({
-        backups: { devices_with_backup: 1, devices_without: 3, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
+        backups: { devices_with_backup: 1, devices_without: 3, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
       }),
       devices: [],
     });
     expect(rows).toEqual([]);
     const reading = tile(
       quiet({
-        backups: { devices_with_backup: 1, devices_without: 3, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
+        backups: { devices_with_backup: 1, devices_without: 3, nothing_to_back_up: 0, changed_24h: 0, oldest_backup_at: 5, from: 'store.configs' },
       }),
       'backups',
     ).reading;
     if (reading.kind !== 'value') throw new Error('expected a reading');
     expect(reading.value).toBe('25%');
     expect(reading.notes[0]).toEqual({ text: '3 devices never backed up', tone: 'warn' });
+  });
+
+  it('does not count a device that has no configuration as one that was forgotten', () => {
+    const backups = (without: number, withBackup = 4) =>
+      tile(
+        quiet({
+          backups: {
+            devices_with_backup: withBackup,
+            devices_without: without,
+            nothing_to_back_up: 2,
+            changed_24h: 0,
+            oldest_backup_at: withBackup ? 5 : null,
+            from: 'store.configs',
+          },
+        }),
+        'backups',
+      ).reading;
+    const all = backups(0);
+    if (all.kind !== 'value') throw new Error('expected a reading');
+    expect([all.value, all.unit]).toEqual(['100%', '4 of 4']);
+    expect(all.notes.slice(0, 2)).toEqual([
+      { text: 'Every device that has a configuration is backed up', tone: 'ok' },
+      { text: '2 devices with nothing to back up', tone: 'idle' },
+    ]);
+    // Only such devices: no percentage, and nobody is told that all is well.
+    const none = backups(0, 0);
+    if (none.kind !== 'value') throw new Error('expected a reading');
+    expect(none.unit).toBe('no devices to cover');
+    expect(none.notes.some((note) => note.tone === 'ok')).toBe(false);
   });
 
   it('says nothing about compliance or backups when those parts are absent', () => {
@@ -552,5 +635,14 @@ describe('freshness', () => {
 
   it('turns stale when two refetches have been missed', () => {
     expect(freshness(1_000_000, 1_000_000 + STALE_AFTER_MS + 1)).toBe('stale');
+  });
+});
+
+describe('the jobs of the last day', () => {
+  it('tells those that did nothing from those that left some devices out', () => {
+    expect(failedJobs(0, 0)).toBe('none failed in 24 h');
+    expect(failedJobs(1, 0)).toBe('1 job failed in 24 h');
+    expect(failedJobs(0, 2)).toBe('2 jobs failed for some devices in 24 h');
+    expect(failedJobs(1, 2)).toBe('1 job failed, 2 more failed for some devices in 24 h');
   });
 });

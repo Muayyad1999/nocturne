@@ -23,8 +23,10 @@ use nocturne_app::store::{LogEntry, LogQuery};
 use serde_json::json;
 
 use crate::configs::{self, ConfigChange};
+use crate::coverage::{self, MadeBy};
 use crate::model::{Entry, EntryKind, Incident, Provenance};
 use crate::refs::{Devices, Period, Ref};
+use crate::shiftlog;
 use crate::sources::{self, Alert, ChangeDetail, Gap, Unavailable};
 
 /// What one pass over the sources produced.
@@ -70,6 +72,7 @@ pub async fn gather(app: &App, incident: &Incident, devices: &Devices, now: i64)
     changes_of(app, incident, devices, now, &mut out).await;
     configs_of(app, incident, devices, now, &mut out);
     audit_of(app, incident, devices, now, &mut out);
+    log_of(app, incident, now, &mut out);
     out
 }
 
@@ -248,7 +251,7 @@ pub fn change_entries(change: &ChangeDetail, devices: &Devices, now: i64) -> Vec
                     result.error.as_deref().unwrap_or("no reason recorded")
                 ),
                 "guard_fired" => format!(
-                    "The dead-man guard fired on {name} during `{}`",
+                    "`{}` was left to the dead-man switch of {name}, which takes it back",
                     change.title
                 ),
                 "failed" => format!(
@@ -407,6 +410,17 @@ fn configs_of(app: &App, incident: &Incident, devices: &Devices, now: i64, out: 
             author: String::new(),
             source: Provenance::read("store.configs", err.message.clone(), now),
         }),
+    }
+}
+
+// ---------------------------------------------------------------- shift log
+
+/// What people wrote down about its devices and alerts while it was going
+/// on, before anybody had opened an incident to write it into.
+fn log_of(app: &App, incident: &Incident, now: i64, out: &mut Gathered) {
+    match shiftlog::entries_for(app.store(), incident, now) {
+        Ok(entries) => out.entries.extend(entries),
+        Err(err) => out.gap("ops.log", "The shift log", &Gap::failed(err.message), now),
     }
 }
 
@@ -601,9 +615,17 @@ pub struct SuggestedConfig {
     /// happened after the start.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before_start_ms: Option<i64>,
-    /// An applied change covers this device at this time, so somebody meant
-    /// it. `false` is the interesting case.
+    /// The change that wrote this version, so somebody meant it. Without one
+    /// this is the interesting case, unless `why` says it is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub made_by: Option<MadeBy>,
     pub explained_by_change: bool,
+    /// Why it could not be settled whose doing it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Whom the device's own log names for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 /// Alerts, changes and configuration movement on the incident's devices
@@ -614,7 +636,6 @@ pub async fn suggest(
     devices: &Devices,
     now: i64,
     lead_ms: i64,
-    grace_ms: i64,
 ) -> Suggestions {
     let incident_window = incident.window(now);
     let window = Period {
@@ -646,14 +667,10 @@ pub async fn suggest(
         Err(gap) => out.unavailable.push(gap.for_section("alerts")),
     }
 
-    let mut applied: Vec<(Vec<String>, i64, i64)> = Vec::new();
-    match sources::changes(app, json!({"limit": 500})).await {
-        Ok(changes) => {
-            for change in &changes {
-                let targets = change.devices().unwrap_or_default();
-                if change.was_executed() {
-                    applied.push((targets.clone(), change.created_at, change.updated_at));
-                }
+    let listed = sources::all_changes(app).await;
+    match &listed {
+        Ok((changes, _)) => {
+            for change in changes {
                 let touches = match change.devices() {
                     Some(ids) => ids.iter().any(|id| incident.device_ids.contains(id)),
                     // A change list that does not say which devices a change
@@ -673,27 +690,31 @@ pub async fn suggest(
             out.changes.sort_by_key(|change| change.updated_at);
             out.changes.dedup_by(|a, b| a.id == b.id);
         }
-        Err(gap) => out.unavailable.push(gap.for_section("changes")),
+        Err(gap) => out.unavailable.push(gap.clone().for_section("changes")),
     }
 
     match configs::changes_in(app.store(), &incident.device_ids, window) {
-        Ok((changes, _truncated)) => {
-            out.config_changes = changes
+        Ok((moved, _truncated)) => {
+            let known = coverage::Changes {
+                cut: listed.as_ref().is_ok_and(|(_, cut)| *cut),
+                listed: match &listed {
+                    Ok((changes, _)) => Ok(changes),
+                    Err(gap) => Err(gap),
+                },
+            };
+            out.config_changes = coverage::judge(app, moved, window, &known)
+                .await
                 .into_iter()
-                .filter(|change| !change.first)
-                .map(|change| {
-                    let explained = applied.iter().any(|(devices, from, to)| {
-                        devices.contains(&change.device_id)
-                            && change.at >= from - grace_ms
-                            && change.at <= to + grace_ms
-                    });
-                    SuggestedConfig {
-                        device: devices.name(&change.device_id),
-                        before_start_ms: (change.at < incident_window.since)
-                            .then(|| incident_window.since - change.at),
-                        explained_by_change: explained,
-                        change,
-                    }
+                .filter(|judged| !judged.change.first)
+                .map(|judged| SuggestedConfig {
+                    device: devices.name(&judged.change.device_id),
+                    before_start_ms: (judged.change.at < incident_window.since)
+                        .then(|| incident_window.since - judged.change.at),
+                    explained_by_change: judged.made_by().is_some(),
+                    made_by: judged.made_by().cloned(),
+                    why: judged.why().map(str::to_string),
+                    who: judged.who,
+                    change: judged.change,
                 })
                 .collect();
         }
@@ -724,6 +745,8 @@ mod tests {
             started_at: 1_000,
             acked_at: Some(2_000),
             resolved_at: Some(5_000),
+            ack_note: None,
+            snoozed_until: None,
             state: Some("resolved".into()),
             device_id: Some("d1".into()),
             device: Some("SW1".into()),

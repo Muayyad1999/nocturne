@@ -65,6 +65,9 @@ pub struct Outage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Analysis {
+    /// How often the device was asked, which is how late an outage of it can
+    /// have been noticed.
+    pub asked_every_ms: i64,
     pub observations: u64,
     /// How many observations a gapless period would have had.
     pub expected: u64,
@@ -165,7 +168,8 @@ fn resolution_of(
 /// are not fifteen minutes of an outage in one figure and three in the next.
 /// Consecutive observations with failed polls form one outage; a hole in the
 /// observations of more than two and a half slots ends it, because nothing is
-/// known about the device while nobody was looking.
+/// known about the device while nobody was looking. However often somebody
+/// looked, an outage is never told as longer than the time that had passed.
 pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Analysis {
     let slot = series.bucket_ms.max(interval_ms).max(1);
     let expected = ((until - since).max(0) / slot).max(1) as u64;
@@ -195,15 +199,26 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
     let mut outages: Vec<Outage> = Vec::new();
     // The outage in progress and the time of its latest observation.
     let mut open: Option<(Outage, i64)> = None;
-    for (point, share) in series.points.iter().zip(&shares) {
-        if let Some((_, last)) = &open
-            && point.ts - last > hole
-        {
-            outages.extend(open.take().map(|(outage, _)| outage));
+    // The outage as it stands at the next observation, or at the end. Polls
+    // that somebody asks for by hand while a device is down come sooner than
+    // a slot after each other, and each would add a whole one.
+    let seen_until = |(mut outage, last): (Outage, i64), next: i64| {
+        let passed = next.min(last + slot) - outage.start;
+        // A time is the beginning of its bucket: less than one is no difference.
+        if outage.down_ms > passed + series.bucket_ms {
+            outage.down_ms = passed.max(0);
         }
-        if point.min >= 0.5 {
-            // Every poll of this observation was answered.
-            outages.extend(open.take().map(|(outage, _)| outage));
+        outage
+    };
+    for (point, share) in series.points.iter().zip(&shares) {
+        // Every poll of this observation was answered.
+        let answered = point.min >= 0.5;
+        if let Some((_, last)) = &open
+            && (answered || point.ts - last > hole)
+        {
+            outages.extend(open.take().map(|open| seen_until(open, point.ts)));
+        }
+        if answered {
             continue;
         }
         let down_ms = (slot as f64 * share * (1.0 - point.avg.clamp(0.0, 1.0))).round() as i64;
@@ -224,12 +239,14 @@ pub fn analyse(series: &Series, since: i64, until: i64, interval_ms: i64) -> Ana
             }
         }
     }
-    if let Some((mut outage, last)) = open {
+    if let Some((outage, last)) = open {
+        let mut outage = seen_until((outage, last), until);
         outage.ongoing = until - last <= hole;
         outages.push(outage);
     }
 
     Analysis {
+        asked_every_ms: interval_ms,
         observations,
         expected,
         coverage: (observed / expected as f64).min(1.0),
@@ -320,6 +337,38 @@ pub fn of_device(
     Ok(Some((samples, analysis)))
 }
 
+/// How far back the beginning of an outage is looked for: a day of raw
+/// samples first, then what the 5-minute roll-ups still have.
+const LOOK_BACK_MS: [i64; 2] = [24 * HOUR_MS, FINE_WINDOW_MS];
+
+/// When the outage that covers `at` began. A period that starts in the middle
+/// of one sees only its own part of it, and "down since 04:10" is not true of
+/// a device that has been down since midnight. `at` itself when nothing was
+/// recorded before it; the earliest sample there is when none of them had an
+/// answer.
+pub fn began(app: &App, device: &Device, at: i64) -> AppResult<i64> {
+    let mut earliest = at;
+    for back in LOOK_BACK_MS {
+        let from = at.saturating_sub(back).max(device.created_at);
+        if from >= at {
+            break;
+        }
+        let Some((series, analysis)) = of_device(app, device, from, at + 1)? else {
+            break;
+        };
+        let Some(outage) = analysis.outages.last().filter(|outage| outage.ongoing) else {
+            break;
+        };
+        earliest = earliest.min(outage.start);
+        // An answer, or nothing at all, before it: this is where it began.
+        let slot = series.bucket_ms.max(analysis.asked_every_ms);
+        if outage.start - from > slot * 5 / 2 {
+            break;
+        }
+    }
+    Ok(earliest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -385,6 +434,31 @@ mod tests {
         );
         assert_eq!(analysis.longest_outage().unwrap().start, 2 * MINUTE);
         assert_eq!(analysis.down_ms(), 4 * MINUTE);
+    }
+
+    #[test]
+    fn a_poll_asked_for_by_hand_adds_no_time_to_an_outage() {
+        // Polled every minute, down from minute 2, and somebody presses
+        // "Poll now" until it answers them at 4:20.
+        let mut series = minute_series(0, "11000");
+        let at = |seconds: i64| seconds * 1_000;
+        for (seconds, up) in [(130, false), (140, false), (215, false), (260, true)] {
+            series.points.push(sample(at(seconds), up));
+        }
+        series.points.sort_by_key(|point| point.ts);
+        let analysis = analyse(&series, 0, 5 * MINUTE, MINUTE);
+        assert_eq!(
+            analysis.outages,
+            [Outage {
+                start: 2 * MINUTE,
+                down_ms: at(140),
+                ongoing: false
+            }]
+        );
+        // Asked ten seconds after it was found down, it has been down for ten.
+        let analysis = analyse(&minute_series(0, "110"), 0, at(130), MINUTE);
+        assert_eq!(analysis.down_ms(), at(10));
+        assert!(analysis.outages[0].ongoing);
     }
 
     #[test]

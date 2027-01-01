@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import { Outlet } from 'react-router';
 import { ConfirmHost } from '@/design/Dialog';
 import { Toaster } from '@/design/Toast';
@@ -14,6 +14,10 @@ import { Nav } from './Nav';
 import { useGlobalShortcuts } from './shortcuts';
 import { StatusBar } from './StatusBar';
 import { VaultBand, VaultGate } from './VaultGate';
+
+// The shift log's key is rarely the first thing pressed, and what the first
+// page loads is counted (`tests/bundle.spec.ts`).
+const ShiftLogKey = lazy(() => import('@/pages/ops/ShiftLogKey'));
 
 /**
  * The frame every screen lives in: nav rail, header, the page, the assistant
@@ -43,6 +47,9 @@ export function AppShell() {
       {dockOpen && <AssistantDock />}
       <StatusBar />
       <CommandPalette />
+      <Suspense fallback={null}>
+        <ShiftLogKey />
+      </Suspense>
       <ConfirmHost />
       <HostKeyDialog />
       <VaultGate />

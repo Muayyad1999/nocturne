@@ -305,6 +305,7 @@ export function IncidentPage({ id, onClose }: IncidentPageProps) {
         onClose={() => setExporting(false)}
         method="incidents.export"
         params={{ id }}
+        at={record.started_at}
         title="Post-incident review"
         description="Written by the engine from this record: the timeline with its evidence column, the gaps in it, the cause, the follow-ups, and an appendix with every piece of attached evidence."
       />

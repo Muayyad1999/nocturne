@@ -8,9 +8,8 @@ which needed no change — it is complete and it is right).
 ## Shape
 
 ```
-index.tsx          the route: seven tabs, and `?incident=<id>` for one incident
+index.tsx          the route: the tabs, and `?incident=<id>` for one incident
 ops.ts             the reasoning, with no React in it           (unit tested)
-ops.test.ts        30 tests, about the four things that can mislead
 evidenceReading.ts  the same for evidence: text, drawings, charts, coverage
 evidenceReading.test.ts  its tests, on real answers of a real engine
 data.ts            every read and write, and the topics that refresh them
@@ -20,8 +19,21 @@ IncidentList.tsx   the list, counts, filters
 NewIncident.tsx    opening one — from an alert, or by hand
 IncidentPage.tsx   one incident: state, prose, follow-ups, links, export
 Timeline.tsx       the centrepiece: merged sources, evidence, the note box
-Handover.tsx       the generated summary, the prose, the saved copies
-Reports.tsx        seven kinds, four formats, and a statement of coverage
+Handover.tsx       which of the three it is: writing, reading (`?saved=<id>`) or changing (`&change=1`)
+HandoverWriter.tsx the shift that is being handed over: its period, the log, the sheet, the notes
+HandoverReader.tsx one as it was that night; [I have taken over], [Write mine from there on]
+HandoverChange.tsx the only place that changes one; a conflict shows both texts
+HandoverSheet.tsx  the engine's lines, drawn: moments on this browser's clock, records as links
+SavedHandovers.tsx the list: whose it is, which shift, who has taken it over
+NotesBox.tsx       the notes for the next shift, and *Tidy my notes*
+ShiftLog.tsx       the lines of a shift, with Undo
+LogComposer.tsx    one line for it: what, when, whom I called, what it is about
+ShiftLogKey.tsx    the same line from any page (Ctrl+Shift+H); see "For the shell"
+shift.ts           what a period may be and what it is called    (unit tested)
+moments.ts         times as a person says them                    (unit tested)
+logLine.ts         what the page behind a log line is about       (unit tested)
+kept.ts            what is being written, kept in this browser until the engine has it
+Reports.tsx        seven kinds, four formats, and a statement of coverage; `?report=<id or kind>`
 Notes.tsx          runbooks, with `[[device]]` links as the backend resolved them
 Evidence.tsx       the list of what was kept: filters, the engine's cursor, coverage
 EvidenceItem.tsx   one item: its facts, its incidents, rename / attach / delete
@@ -36,13 +48,14 @@ printSelf.js       the one script the print frame runs (a file: see below)
 
 Methods used: `incidents.*` (list, get, create, update, delete, note, link,
 sync, acknowledge, resolve, reopen, suggest_links, export), `handover.*`
-(generate, save, list, get, delete, export), `reports.*` (kinds, generate,
+(generate, save, list, get, take_over, give_back, delete, export),
+`ops.log.*` (add, list, delete), `reports.*` (kinds, generate,
 save, list, get, delete), `notes.*`, `audit.search`, `audit.actions`,
 `jobs.list/get/cancel`, `devices.list`, and — only where `app.methods` says
 they exist — `alerts.list`, `changes.list`, `ai.status`, `ai.chats.create`,
 `ai.send`.
-Events: `incidents.changed`, `handover.changed`, `notes.changed`,
-`reports.changed`, `audit.appended`, `jobs.changed`, `alerts.changed`,
+Events: `incidents.changed`, `handover.changed`, `ops.log.changed`,
+`notes.changed`, `reports.changed`, `audit.appended`, `jobs.changed`, `alerts.changed`,
 `changes.changed`, `config.changed`, `devices.changed`, `ai.event`.
 
 Evidence adds `evidence.*` (list, get, rename, attach, detach, delete,
@@ -85,17 +98,66 @@ and the event `evidence.changed`. It is specified in
   measured zero (an ordinary figure). `readSection` returns different *shapes*
   for the first and the others, so a component cannot render a missing
   section as a zero by accident.
-* **Every handover item carries a link to the record it was made from**
-  (`handoverSections`), and the unit test asserts that invariant over a
-  handover with something in every section. A removed device — which leaves
-  no record but the audit trail — links to the audit trail filtered by that
-  device, because that is the only thing left to check it against.
-* **`handover.save` regenerates the data server-side, so the prose box is the
-  only thing a person writes.** *Ask the assistant to tidy my notes* therefore
-  sends the model the prose and nothing else, and what comes back is a
-  proposal in an `--ai` panel with *Use this* / *Discard*: the model's words
-  never reach the record without a person pressing something. The button only
-  exists when `ai.send` does.
+* **The page draws the engine's sheet and composes nothing.** The page and
+  the paper used to be written twice, and an incident with a name was on one
+  and not on the other. Now a line is the engine's, part by part: words, words
+  that open a record, moments. What is left here is the clock (this
+  browser's), the link of a record (`refLink`) and the tone. Every line about a
+  record leads to it; a removed device, which leaves nothing but the audit
+  trail, leads to the trail filtered by that device.
+* **Writing and reading are two addresses.** A colleague's handover used to
+  open in the form it was written in, and the next Save wrote over it.
+  `/ops/handover` writes, `?saved=<id>` reads, and only `&change=1` changes
+  one, from a menu, with the `updated_at` the form was opened with. When
+  somebody was quicker, both texts are on screen, neither is lost, and the
+  person decides.
+  Of its hours only what this person moved is kept and sent: a form that was
+  left and opened again would put the hours of its first look over a
+  colleague's.
+* **What was read stays when the next read fails.** An engine that is away
+  for a moment (an update, a sleeping laptop) takes neither a colleague's
+  handover nor the sheet off the page. The one being written says of when it
+  is, since it goes on; only one that was deleted goes.
+* **What is written over hours is kept, not asked about** (`kept.ts`): in
+  this browser, letter by letter, over a look at an alert, another tab of the
+  application and a reload. It is dropped only when the engine has answered
+  that it has it, and by *Throw it away*, which can be undone. There is no
+  "leave this page?": there is nothing to lose. When the browser refuses to
+  store (a private window, a full disk) the page says so beside the box
+  rather than pretending.
+* **The beginning of a shift does not move while it is written.** The first
+  choice is the end of the last handover, "the last 8 hours" are the ones
+  before the moment it was chosen, and a look at an alert moves neither: a
+  period that slides under somebody who is writing would tell another night
+  than the notes do. When somebody else saves a handover in between, the last
+  handover is theirs and the beginning does move. Then the page says whose it
+  was and offers the beginning the notes were begun with (`beganBefore` in
+  `shift.ts`).
+* **A record is read again when it is opened again** (`useRecord` in
+  `data.ts`). What changed is announced and heard only by a page that is
+  open, and an answer counts as fresh for ten seconds. Whoever went from the
+  sheet to an alert, took it and came straight back read "nobody has it", and
+  a note that was deleted between two looks was still there. `useRpc` does
+  the same for every other screen; here an answer stops being fresh when the
+  look at it ends. An exported document goes one further and is thrown away
+  with its dialog: whoever sees on it that a line is missing, writes the line
+  and exports again must not get the paper without it.
+* **An end that is still to come is told as what it is.** The engine ends a
+  shift when it is told; whoever types "until 08:00" at 07:40 is told that it
+  will end when it is saved.
+* **A name is required, and it is the same name everywhere** (`author.ts`):
+  the one field under the notes, on an incident and in the log write to one
+  store, so nobody signs in the morning with the name of the night. It is not
+  an identity, and nothing here pretends it is.
+* **A line of the shift log is one key and one line.** Enter saves it, the
+  field is empty for the next one only when the engine has answered, and what
+  the page behind is about — a device, an alert, an incident — is read from
+  its address (`logLine.ts`), shown, and can be taken off.
+* **The prose box is the only thing a person writes.** *Tidy my notes* sends
+  the model the prose and nothing else, and what comes back is a proposal in
+  an `--ai` panel with *Use this* / *Discard*: the model's words never reach
+  the record without a person pressing something. The button only exists when
+  `ai.send` does.
 * **Reports state their coverage in sentences** (`reportCoverage`), because
   "no rows because nothing happened" and "no rows because a source could not
   be read" are different documents and must not read alike. HTML output is
@@ -168,26 +230,6 @@ and the event `evidence.changed`. It is specified in
 
 ## What the backend or the design system made awkward
 
-* **A defect: `nocturne-ops` cannot see which devices a change touched.**
-  `crates/nocturne-ops/src/sources.rs:405–423` parses a change summary's
-  devices from `device_ids` or `targets[].device_id`, but `changes.list`
-  returns neither: `crates/nocturne-changes/src/db.rs:82–97` builds a
-  `ChangeSummary` whose field is `devices: Vec<DeviceSummary>` (model.rs:388,
-  each with `device_id`). So `ChangeSummary::devices()` is always `None` in a
-  real build, and four things downstream are wrong:
-  - `timeline.rs:625` — `touches` is always false, so **no change is ever
-    suggested** for an incident, however obviously it caused it;
-  - `timeline.rs:621` — the applied-change windows are empty, so every
-    suggested configuration change says *no change of ours covers it*;
-  - `handover.rs:176` — the same, so **every configuration change in a shift
-    is reported `unplanned: true` with `checked: true`**, which is the false
-    accusation the crate's own NOTES.md says it set out to avoid. It is
-    visible in the screenshots: the pre- and post-change backups of a change
-    Nocturne itself applied are listed as unplanned;
-  - `reports.rs:494` — the changes report's per-device coverage.
-  One line in `sources.rs` (reading `devices[].device_id` as a third
-  alternative) fixes all four. The screen shows what the backend says and does
-  not paper over it.
 * **The audit trail records no actor**, so "who did this" is empty on every
   line gathered from it, and the incident methods take an `author` per call
   instead. A `by` field on `App::audit(...)` would fix both; the crate's own
@@ -197,9 +239,14 @@ and the event `evidence.changed`. It is specified in
   alert with no device at the alert list. `/monitoring/alerts?alert=<id>` opens
   one alert now: with it in `refLink`, the handover's alert section and the
   audit trail's alert references land on the thing itself.
-* **A configuration version cannot be addressed** from the Configuration
-  screen, so configuration movement links to the device's history and leaves
-  the reader to find the version. `/config?device=…&version=…` would close it.
+* **A configuration version is addressed as
+  `/config/history?device=…&kind=running&version=…`.** The Configuration
+  screen reads the first two today and opens the device's own history, newest
+  first; its next delivery reads the third (`pages/config/place.ts`) and opens
+  that very version.
+* **A maintenance window cannot be addressed**, so the sheet's line about one
+  leads to the list of rules, where they stand. `/monitoring/rules?window=…`
+  would close it.
 * **Controls are `width: 100%`** (`design/control.css`), which in a wrapping
   toolbar makes every filter take a row of its own. Each one here carries a
   local `max-width` class to clamp its flex base size; a `width`-sizable
@@ -357,3 +404,15 @@ not otherwise be worked from the keyboard or shown at all:
 * **A picture of the screen.** There is none anywhere, on purpose
   (`docs/dev/spec-capture.md`, "Not building").
 
+## For the shell
+
+**Note for the shift, on every page.** `ShiftLogKey` is the command: its key
+(Ctrl+Shift+H), its entry in the palette, and a small dialog with one line,
+the time, whom one called, and what the page behind is about. It draws nothing
+until it is asked for and nothing at all when the engine has no `ops.log.add`.
+`ui/src/app/AppShell.tsx` mounts it for every page, lazily, because
+`tests/bundle.spec.ts` guards what the first page loads.
+
+**The search over what people wrote.** `search.query {q}` finds a word in
+notes, incidents, saved handovers, the shift log, alerts and maintenance
+windows, each hit with the record it opens; the palette does not ask it yet.

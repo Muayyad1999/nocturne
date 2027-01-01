@@ -15,13 +15,15 @@
  *
  * - a section that could not be read says so, with the backend's own reason,
  *   and never as a zero (`ops.ts`, `Unavailable.tsx`);
- * - every line of a generated summary links to the record it came from;
+ * - what a line of a handover names is a link to its record;
  * - a tab whose feature is not in this build is not shown at all, and each
  *   tab degrades on its own — a build without alerting still has incidents.
  *
  * The incident page lives at `?incident=<id>` rather than a route of its own,
  * because the route table (`app/routes.tsx`) gives this screen one optional
- * segment and it is spent on the tab. It is still a link one can send.
+ * segment and it is spent on the tab. It is still a link one can send, and so
+ * are `?saved=` on the handover, `?note=`, `?report=`, `?item=` on the
+ * evidence and `?job=`: the audit trail and the search write them.
  */
 
 import {
@@ -80,7 +82,7 @@ const TABS: readonly OpsTab[] = [
     label: 'Handover',
     icon: ClipboardList,
     needs: 'handover.generate',
-    about: 'The summary of a shift, generated from what actually happened, with every item linked to its record.',
+    about: 'What happened on a shift, on one sheet, made from the records, with the words of whoever wrote it and the name of whoever took over.',
   },
   {
     id: 'reports',

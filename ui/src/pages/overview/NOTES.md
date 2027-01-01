@@ -9,7 +9,7 @@ Owned paths: `ui/src/pages/overview/`, `ui/tests/overview.spec.ts`,
 ```
 index.tsx            the screen: states, toolbar, freshness, first run
 overview.ts          all the reasoning, with no React in it          (unit tested)
-overview.test.ts     46 tests, most of them about null-versus-zero
+overview.test.ts     its tests, most of them about null-versus-zero
 data.ts              the one read, the events, the three writes
 Tiles.tsx            the five readings, or the reasons there are none
 NeedsAttention.tsx   the merged, ranked list, and what it could not look at
@@ -24,7 +24,7 @@ the devices that are down), `app.methods` (is there a simulator in this
 build?), `alerts.ack`, `jobs.cancel`, `labs.create` + `labs.start` (the demo
 door). Events: `devices.state`, `devices.changed`, `alerts.changed`,
 `alerts.raised`, `changes.changed`, `jobs.changed`, `config.changed`,
-`insights.changed`, `incidents.changed`, `audit.appended`.
+`insights.changed`, `incidents.changed`, `handover.changed`, `audit.appended`.
 
 ## Decisions
 
@@ -63,6 +63,15 @@ door). Events: `devices.state`, `devices.changed`, `alerts.changed`,
   device row is dropped: the alert carries the same fact plus its own words,
   its time and an Acknowledge. A device that is down with nothing firing about
   it keeps its row — which is also how "nobody is watching this" looks.
+* **A handover nobody has taken over stands first.** "Handover from Hasan,
+  today 04:10: nobody has taken over yet" is above a critical alert, because
+  it is one row, it says what the others are about, and on the night it
+  matters most the others would push it below the fold. It is only ever the
+  latest handover (`overview.get`'s `handover.waiting`), it goes when somebody
+  has taken it over or written the next one, and it opens the handover to be
+  read, not the page it was written on.
+* **An incident's row opens that incident**, as its line in the activity does
+  (`/ops/incidents?incident=<id>`), and not the list it stands in.
 * **The time the data was read is on screen three ways**: in the toolbar as a
   live relative time with the absolute time on hover, in the status bar, and —
   past `STALE_AFTER_MS` (two missed refetches) — as a banner saying the

@@ -83,15 +83,17 @@
   font-size: var(--fs-13);
 }
 
-/* One line, truncated: a table cell never wraps. */
-.title > :first-child,
-.where {
+/* One line, truncated: with room for a sentence a row never wraps. */
+.words {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.title {
+.title > :not(.words),
+.where > :not(.words) {
+  flex: none;
   white-space: nowrap;
 }
 
@@ -174,8 +176,7 @@
   visibility: hidden;
 }
 
-/* Narrow: the word keeps its line rather than taking one of its own — a row
-   that is three lines tall stops being a list. */
+/* Narrow: the word keeps its line rather than taking one of its own. */
 @container page (max-width: 760px) {
   .row {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -185,5 +186,19 @@
 
   .word {
     max-width: 88px;
+  }
+}
+
+/* On a phone nothing is left of a truncated sentence, so there it wraps. */
+@container page (max-width: 520px) {
+  .title,
+  .where {
+    flex-wrap: wrap;
+  }
+
+  .words {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 }

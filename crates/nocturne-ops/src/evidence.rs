@@ -1552,6 +1552,7 @@ pub fn list(app: &App, params: &ListParams) -> AppResult<Listed> {
             links,
             cursor: params.cursor.clone(),
             limit: params.limit.unwrap_or(50).clamp(1, 200),
+            ..Query::default()
         },
     )?;
     Ok(Listed {

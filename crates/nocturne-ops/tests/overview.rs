@@ -200,6 +200,59 @@ async fn nothing_firing_and_no_alerting_at_all_do_not_look_the_same() {
 }
 
 #[tokio::test]
+async fn a_device_that_has_no_configuration_is_not_one_that_was_forgotten() {
+    let lab = lab(&["SW1", "SW2", "PC1", "PC2"], With::all()).await;
+    let app = &lab.app;
+    backup(app, &lab.id("SW1"), "hostname SW1\n", "scheduled");
+    // The type somebody chose, and the type that was recognised, both without
+    // a command that prints a configuration; and one that is only watched.
+    rpc(
+        app,
+        "devices.update",
+        json!({"id": lab.id("PC1"), "profile": "linux"}),
+    )
+    .await;
+    rpc(
+        app,
+        "devices.update",
+        json!({"id": lab.id("PC2"), "profile": ""}),
+    )
+    .await;
+    nocturne_app::inventory::update_state(app, &lab.id("PC2"), |state| {
+        state.detected_profile = Some("linux".into());
+    })
+    .unwrap();
+    rpc(
+        app,
+        "devices.create",
+        json!({"name": "UPS", "address": "192.0.2.9", "transport": "none"}),
+    )
+    .await;
+
+    let counted = async || {
+        let backups = rpc(app, "overview.get", json!({"refresh": true})).await["backups"].clone();
+        [
+            "devices_with_backup",
+            "devices_without",
+            "nothing_to_back_up",
+        ]
+        .map(|name| backups[name].as_u64().unwrap())
+    };
+    assert_eq!(
+        counted().await,
+        [1, 1, 3],
+        "SW2 was forgotten, and nobody else"
+    );
+
+    // What nobody knows the type of may well have one.
+    nocturne_app::inventory::update_state(app, &lab.id("PC2"), |state| {
+        state.detected_profile = None;
+    })
+    .unwrap();
+    assert_eq!(counted().await, [1, 2, 2]);
+}
+
+#[tokio::test]
 async fn every_feature_absent_leaves_a_usable_overview() {
     let lab = lab(&["SW1", "SW2"], With::nothing()).await;
     let app = &lab.app;

@@ -12,6 +12,9 @@
 //! |---|---|---|
 //! | `alerts.list` | `{state?: "open", since?, limit}` | `[Alert]` (or `{alerts: [..]}`) |
 //! | `alerts.get` | `{id}` | `Alert`; `not_found` or `null` = no such alert |
+//! | `alerts.summary` | `{}` | `{open, by_severity?, newest?}` |
+//! | `maintenance.list` | `{}` | `[Window]` (or `{windows: [..]}`) |
+//! | `topology.get` | `{layer: "physical", filter: {}}` | `{nodes, links}`, read by [`crate::happened::Map`] |
 //! | `changes.list` | `{state?, limit}` | `[ChangeSummary]` (or `{changes: [..]}`), newest first |
 //! | `changes.get` | `{id}` | `ChangeDetail` |
 //! | `config.devices` | `{filter?}` | `[ConfigDevice]` (or `{devices: [..]}`) |
@@ -19,6 +22,7 @@
 //! | `compliance.runs` | `{limit: 1}` | `[{at}]` (or `{runs: [..]}`), newest first |
 //! | `compliance.policies.list` | `{}` | `[{id, name, rules: [{id, title}]}]` |
 //! | `insights.list` | `{state: "open", limit}` | `{insights: [Insight], counts?: {by_severity?}}` (or `[Insight]`) |
+//! | `config.changes` | `{since, until, device_ids}` | `{changes: [ConfigMove]}` (or `[ConfigMove]`) |
 //! | `config.search` | `{query, limit, context: 0}` | `{matches: [..]}` passed through |
 //! | `ipam.search` | `{query}` | `{prefixes?, addresses?, vlans?}` passed through |
 //! | `logs.query` | `{text, limit}` | `{entries: [..]}` passed through |
@@ -109,6 +113,15 @@ impl Gap {
     pub fn no_data(message: impl Into<String>) -> Gap {
         Gap {
             reason: Reason::NoData,
+            message: message.into(),
+            code: None,
+        }
+    }
+
+    /// A read of this feature's own, from the core store, that did not work.
+    pub fn failed(message: impl Into<String>) -> Gap {
+        Gap {
+            reason: Reason::Failed,
             message: message.into(),
             code: None,
         }
@@ -248,6 +261,12 @@ pub struct Alert {
     pub acked_at: Option<i64>,
     #[serde(default)]
     pub resolved_at: Option<i64>,
+    /// What the last person to take it wrote.
+    #[serde(default, deserialize_with = "name")]
+    pub ack_note: Option<String>,
+    /// Quiet until then.
+    #[serde(default)]
+    pub snoozed_until: Option<i64>,
     #[serde(default)]
     pub state: Option<String>,
     #[serde(default)]
@@ -365,7 +384,11 @@ pub async fn alert_summary(app: &App) -> Result<AlertSummary, Gap> {
 }
 
 pub async fn alerts(app: &App, params: Value) -> Result<Vec<Alert>, Gap> {
-    let value = call(app, "alerts.list", params, BUDGET).await?;
+    alert_rows(call(app, "alerts.list", params, BUDGET).await?)
+}
+
+/// `alerts.list`'s answer, for callers that made the call themselves.
+pub fn alert_rows(value: Value) -> Result<Vec<Alert>, Gap> {
     rows("alerts.list", value, "alerts")
 }
 
@@ -377,6 +400,83 @@ pub async fn alert(app: &App, id: &str) -> Result<Option<Alert>, Gap> {
         Err(gap) if gap.is_not_found() => Ok(None),
         Err(gap) => Err(gap),
     }
+}
+
+// ------------------------------------------------------------- maintenance
+
+/// Which devices a maintenance window covers. An empty list says nothing
+/// about that facet; every facet that says something has to agree.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WindowScope {
+    pub sites: Vec<String>,
+    pub roles: Vec<String>,
+    pub tags: Vec<String>,
+    pub device_ids: Vec<String>,
+}
+
+/// What ops reads of a maintenance window (`docs/dev/features/monitor.md`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Window {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub scope: WindowScope,
+    pub starts_at: i64,
+    /// As it is now: moving the end overwrites it.
+    pub ends_at: i64,
+    #[serde(default, deserialize_with = "name")]
+    pub recurring: Option<String>,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl Window {
+    /// The same slot every week.
+    pub fn weekly(&self) -> bool {
+        self.recurring.as_deref() == Some("weekly")
+    }
+
+    /// The rule the monitor mutes by. Features do not link, so it is written
+    /// here a second time: sites, roles and tags are compared without regard
+    /// to case or surrounding blanks, and a simulated device is covered like
+    /// a real one.
+    pub fn covers(&self, device: &nocturne_app::model::Device) -> bool {
+        let named = |wanted: &[String], value: &str| {
+            wanted.is_empty()
+                || wanted
+                    .iter()
+                    .any(|wanted| wanted.trim().eq_ignore_ascii_case(value.trim()))
+        };
+        (self.scope.device_ids.is_empty() || self.scope.device_ids.contains(&device.id))
+            && named(&self.scope.sites, &device.site)
+            && named(&self.scope.roles, &device.role)
+            && (self.scope.tags.is_empty()
+                || device.tags.iter().any(|tag| named(&self.scope.tags, tag)))
+    }
+}
+
+pub async fn windows(app: &App) -> Result<Vec<Window>, Gap> {
+    window_rows(call(app, "maintenance.list", json!({}), BUDGET).await?)
+}
+
+/// `maintenance.list`'s answer, for callers that made the call themselves.
+pub fn window_rows(value: Value) -> Result<Vec<Window>, Gap> {
+    rows("maintenance.list", value, "windows")
+}
+
+// ---------------------------------------------------------------- topology
+
+/// What is plugged into what, over the whole inventory.
+pub async fn physical_map(app: &App) -> Result<crate::happened::Map, Gap> {
+    let value = call(
+        app,
+        "topology.get",
+        json!({"layer": "physical", "filter": {}}),
+        BUDGET,
+    )
+    .await?;
+    Ok(crate::happened::Map::read(&value))
 }
 
 // ----------------------------------------------------------------- changes
@@ -554,6 +654,34 @@ pub async fn changes(app: &App, params: Value) -> Result<Vec<ChangeSummary>, Gap
     change_rows(call(app, "changes.list", params, BUDGET).await?)
 }
 
+/// The most `changes.list` answers at once, whatever it is asked for
+/// (`docs/dev/features/changes.md`).
+const CHANGES_PAGE: usize = 500;
+/// How many of its pages are gone through before the read stops.
+const CHANGES_PAGES: usize = 10;
+
+/// Every change, newest first, and whether there are more than were read.
+///
+/// The list is in the order the changes were made, and one that was applied
+/// last night may have been drafted months ago: the first page alone does not
+/// have all of a night.
+pub async fn all_changes(app: &App) -> Result<(Vec<ChangeSummary>, bool), Gap> {
+    let mut all: Vec<ChangeSummary> = Vec::new();
+    for _ in 0..CHANGES_PAGES {
+        let mut params = json!({"limit": CHANGES_PAGE});
+        if let Some(last) = all.last() {
+            params["cursor"] = json!(last.id);
+        }
+        let page = changes(app, params).await?;
+        let more = page.len() >= CHANGES_PAGE;
+        all.extend(page);
+        if !more {
+            return Ok((all, false));
+        }
+    }
+    Ok((all, true))
+}
+
 /// `changes.list`'s answer, for callers that made the call themselves.
 pub fn change_rows(value: Value) -> Result<Vec<ChangeSummary>, Gap> {
     rows("changes.list", value, "changes")
@@ -602,6 +730,69 @@ pub async fn config_devices(app: &App, filter: Option<Value>) -> Result<Vec<Conf
     };
     let value = call(app, "config.devices", params, BUDGET).await?;
     rows("config.devices", value, "devices")
+}
+
+/// The change of ours that made a version, as the configuration feature names it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MovedBy {
+    pub id: String,
+    #[serde(default, deserialize_with = "name")]
+    pub title: Option<String>,
+    /// The change's state today.
+    #[serde(default, deserialize_with = "name")]
+    pub state: Option<String>,
+}
+
+/// What ops reads of a row of `config.changes`: whose doing a stored version
+/// was. One of `first`, `change`, `by_hand` and `why` says it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ConfigMove {
+    pub version_id: i64,
+    #[serde(default)]
+    pub added: Option<usize>,
+    #[serde(default)]
+    pub removed: Option<usize>,
+    /// The first capture of its device, which is nobody's change.
+    #[serde(default)]
+    pub first: bool,
+    #[serde(default)]
+    pub change: Option<MovedBy>,
+    /// Every change that could have made it is known, and none did.
+    #[serde(default)]
+    pub by_hand: bool,
+    /// Why it cannot be told whose doing it was.
+    #[serde(default, deserialize_with = "name")]
+    pub why: Option<String>,
+    /// Whom the device's own log names.
+    #[serde(default, deserialize_with = "name")]
+    pub who: Option<String>,
+}
+
+/// Whose doing the configurations were that moved on these devices, as the
+/// configuration feature tells it.
+pub async fn config_moves(
+    app: &App,
+    period: crate::refs::Period,
+    device_ids: &[&str],
+) -> Result<Vec<ConfigMove>, Gap> {
+    const METHOD: &str = "config.changes";
+    let params = json!({
+        "since": period.since, "until": period.until, "device_ids": device_ids,
+    });
+    let value = call(app, METHOD, params, BUDGET).await?;
+    let moves: Vec<ConfigMove> = rows(METHOD, value, "changes")?;
+    // A row that says none of the four is not one that is "not known": it is
+    // a shape this version does not read.
+    match moves
+        .iter()
+        .find(|row| !row.first && row.change.is_none() && !row.by_hand && row.why.is_none())
+    {
+        Some(row) => Err(Gap::malformed(
+            METHOD,
+            format!("version {} is nobody's", row.version_id),
+        )),
+        None => Ok(moves),
+    }
 }
 
 // -------------------------------------------------------------- compliance
@@ -872,6 +1063,31 @@ mod tests {
     }
 
     #[test]
+    fn a_window_covers_what_the_monitor_mutes_by_it() {
+        let device = nocturne_app::model::Device {
+            id: "d1".into(),
+            site: "HQ ".into(),
+            role: "access".into(),
+            tags: vec!["Floor-2".into()],
+            ..nocturne_app::model::Device::default()
+        };
+        let covers = |scope: Value| -> bool {
+            serde_json::from_value::<Window>(json!({
+                "id": "w", "name": "n", "starts_at": 0, "ends_at": 1, "scope": scope,
+                "recurring": null, "note": "", "created_at": 0, "updated_at": 0,
+            }))
+            .unwrap()
+            .covers(&device)
+        };
+        assert!(covers(json!({})), "an empty scope covers everything");
+        assert!(covers(json!({"sites": ["hq"], "tags": [" floor-2"]})));
+        assert!(!covers(json!({"sites": ["hq"], "roles": ["core"]})));
+        assert!(!covers(json!({"tags": ["floor-3"]})));
+        assert!(!covers(json!({"device_ids": ["d2"]})));
+        assert!(covers(json!({"device_ids": ["d1"], "include_lab": false})));
+    }
+
+    #[test]
     fn alert_activity_windows_are_half_open() {
         let alert = |started_at, resolved_at| Alert {
             id: "a".into(),
@@ -880,6 +1096,8 @@ mod tests {
             started_at,
             acked_at: None,
             resolved_at,
+            ack_note: None,
+            snoozed_until: None,
             state: None,
             device_id: None,
             device: None,

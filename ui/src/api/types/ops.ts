@@ -78,8 +78,8 @@ export interface Unavailable {
 /** A pointer to a record somewhere else. */
 export interface Ref {
   /**
-   * `alert`, `change`, `incident`, `note`, `report`, `handover`, `job`,
-   * `config_version`, `audit`, `lab`, `policy`.
+   * `alert`, `change`, `incident`, `note`, `report`, `handover`, `log` (a line
+   * of the shift log), `job`, `config_version`, `audit`, `lab`, `policy`.
    */
   type: string;
   id: string;
@@ -95,6 +95,8 @@ export interface Period {
 export interface AlertRef {
   id: string;
   severity: 'info' | 'low' | 'medium' | 'high' | 'critical';
+  /** How bad it was in the handover before this one, when it is worse now. */
+  worse_than?: 'info' | 'low' | 'medium' | 'high' | 'critical';
   title: string;
   /** `firing`, `acknowledged` or `resolved`. */
   state: string;
@@ -105,6 +107,10 @@ export interface AlertRef {
   device?: string;
   /** The name of the rule that raised it. */
   rule?: string;
+  /** What somebody wrote as they took it. Absent when they wrote nothing. */
+  ack_note?: string;
+  /** Until when it keeps quiet. */
+  snoozed_until?: number;
   lab: boolean;
 }
 
@@ -150,6 +156,8 @@ export interface JobRef {
   finished_at?: number;
   error?: string;
   device_ids: string[];
+  /** Those of them it did not work for. */
+  failed?: string[];
 }
 
 /** The output formats a document can be rendered in. */
@@ -209,6 +217,8 @@ export interface OverviewChanges {
 export interface OverviewBackups {
   devices_with_backup: number;
   devices_without: number;
+  /** In neither number above: nobody logs in to them, or their type prints no configuration. */
+  nothing_to_back_up: number;
   changed_24h: number;
   /** `null` when nothing has ever been backed up. */
   oldest_backup_at: number | null;
@@ -261,9 +271,16 @@ export interface Overview {
   backups: OverviewBackups | null;
   compliance: OverviewCompliance | null;
   insights: OverviewInsights | null;
-  jobs: { running: JobRef[]; failed_24h: number } | null;
+  /** `partly_failed_24h`: did their work for some of their devices and not for the others. */
+  jobs: { running: JobRef[]; failed_24h: number; partly_failed_24h?: number } | null;
   /** This feature's own records: never `null`. */
   incidents: OverviewIncidents;
+  /**
+   * The newest handover, as long as nobody has taken it over. `null` when
+   * somebody has, when there is none, and for one that an earlier version
+   * saved (there was no button to take it over with).
+   */
+  handover: { waiting: HandoverHead | null };
   /** Newest first, at most 20. */
   activity: ActivityLine[];
   /** One entry per `null` part above, with the reason. */
@@ -536,11 +553,30 @@ export interface SuggestedConfigChange {
   first: boolean;
   /** How long before the incident started. Absent when it happened after. */
   before_start_ms?: number;
-  /**
-   * An applied change covers this device at this time, so somebody meant it.
-   * `false` is the interesting case — and the reason this method exists.
-   */
+  /** A change made here wrote this version, so somebody meant it. */
   explained_by_change: boolean;
+  /** That change. */
+  made_by?: MadeBy;
+  /**
+   * Why it could not be settled whose doing it was. Without it and without
+   * `made_by` nothing made here did it, which is the interesting case — and
+   * the reason this method exists.
+   */
+  why?: string;
+  /** Whom the device's own log names for it. */
+  who?: string;
+}
+
+/** The change that wrote a version of a configuration down. */
+export interface MadeBy {
+  id: string;
+  title: string;
+  /** It was taken back since. */
+  undone?: boolean;
+  /** It is in, and its dead-man switch could not be cancelled: that takes it away again. */
+  guard_armed?: boolean;
+  /** Not the change itself: its dead-man switch put back what was there before. */
+  put_back?: boolean;
 }
 
 export interface IncidentsSuggestResult {
@@ -569,14 +605,58 @@ export interface HandoverGenerateParams {
   until?: number;
 }
 
-/** A configuration change as the handover reports it. */
-export interface HandoverConfigChange extends SuggestedConfigChange {
-  /** No applied change covers this device at this time. */
-  unplanned: boolean;
-  /** `false` when there was no change list to check against, so `unplanned` is not claimed. */
-  checked: boolean;
+/**
+ * Something the handover before this one told already and that has not moved
+ * since. The sheet folds those into one line.
+ */
+export interface Known {
+  known?: boolean;
 }
 
+/** Somebody took an alert, once. One that two people took is there twice. */
+export interface AlertTaken extends Known {
+  alert_id: string;
+  title: string;
+  device?: DeviceRef;
+  at: number;
+  /** What they wrote; empty when they wrote nothing. */
+  note: string;
+  /** It was still open when the handover was made. */
+  open: boolean;
+}
+
+/** An incident as a handover tells it: with what was found out. */
+export type HandedIncident = IncidentHead & Known & { cause?: string };
+
+/** A stored configuration that moved, and whose doing it was. */
+export interface HandoverConfigChange extends Known {
+  device_id: string;
+  device: string;
+  lab?: boolean;
+  version_id: number;
+  previous_version_id?: number;
+  /** When the version before it was captured: it changed after that. */
+  previous_at?: number;
+  at: number;
+  /** Absent for the first capture of a device, which is no change. */
+  lines_added?: number;
+  lines_removed?: number;
+  lines: number;
+  source: string;
+  note: string;
+  first: boolean;
+  made_by?: MadeBy;
+  /** No change made here wrote it: somebody was on the console. */
+  unplanned: boolean;
+  /** Whose doing it was is settled. `false` for a first capture as well. */
+  checked: boolean;
+  /** Why it is not settled. */
+  why?: string;
+  /** Whom the device's own log names for it. */
+  who?: string;
+}
+
+/** One device that stopped answering, once. */
 export interface WentDown extends DeviceRef {
   at: number;
   down_ms: number;
@@ -587,62 +667,201 @@ export interface WentDown extends DeviceRef {
 }
 
 export interface HandoverDevices {
-  added: DeviceRef[];
+  added: (DeviceRef & Known)[];
   /** Recovered from the audit trail: a deleted device leaves no other record. */
-  removed: { device_id: string | null; name: string; at: number; from: string }[];
+  removed: ({ device_id: string | null; name: string; at: number; from: string } & Known)[];
   went_down: WentDown[];
   unreachable_now: DeviceRef[];
   /** Devices with no reachability samples at all: whether they went down is unknown. */
   without_reachability_samples: number;
   /** Devices past the measurement limit, which were not looked at. */
   not_measured: number;
+  /** Watched, but without a sample in the period. Absent in an older one. */
+  not_recorded?: number;
+  /** How many were observed at all: only of these is "did not go down" known. */
+  measured?: number;
 }
 
-/** `handover.generate` result. Every item is a real record with its id. */
+/**
+ * What stopped answering in the same minutes, at the same site or behind the
+ * same device: one event, however many devices it took with it.
+ */
+export interface HandoverEvent extends Known {
+  from: number;
+  /** When the last of them answered again; absent while one is down. */
+  to?: number;
+  ongoing?: boolean;
+  /** How often, when the same devices went down again and again. */
+  times: number;
+  /** How long something of it was down; of several times, the longest. */
+  longest_ms: number;
+  devices: (DeviceRef & { at: number; to?: number; down_ms: number; ongoing?: boolean })[];
+  /** The one of them that the others are plugged into. */
+  head?: DeviceRef;
+  /** A device that kept answering and that all of them are plugged into. */
+  behind?: DeviceRef;
+  /** The site they share. */
+  site?: string;
+  lab: boolean;
+  incident?: { id: string; name: string };
+  planned?: { id: string; name: string; from: number };
+  partly_planned?: { id: string; name: string; from: number };
+  /** Planned work that has the other part of this outage, which reached out of its window. */
+  beside?: { id: string; name: string; from: number };
+  /** They were down before `from` already; that part is told apart. */
+  from_before?: boolean;
+  /** They did not answer again at `to`; what followed is told apart. */
+  goes_on?: boolean;
+  /** What people wrote as they took its alerts. */
+  notes?: { at: number; text: string; alert_id: string }[];
+}
+
+/** One slot of a maintenance window, with its agreed and its real end. */
+export interface PlannedWork extends Known {
+  id: string;
+  name: string;
+  note: string;
+  agreed_from: number;
+  /** The end that was in force when the work began. */
+  agreed_until: number;
+  /** The end it has now. */
+  until: number;
+  /** When the end was moved, if it was. */
+  extended_at?: number;
+  deleted_at?: number;
+  /** How many devices of the inventory it covers. */
+  devices: number;
+  /** How many of those nobody watches, so that whether they went down is unknown. */
+  unwatched?: number;
+  /** How many of them are past what one handover measures: unknown as well. */
+  not_measured?: number;
+  /** From when to when something it covers was down. */
+  down?: {
+    from: number;
+    to?: number;
+    /** It did not end at `to`, with the window: the rest is an outage beside it. */
+    goes_on?: boolean;
+  };
+  /** How many more of them were down while it ran, in something told by itself. */
+  also_down?: number;
+}
+
+/** What a piece of a sheet's sentence leads to. */
+export interface SheetTarget extends Ref {
+  /** For a record that is only reached through its device. */
+  device_id?: string;
+}
+
+/** A moment, for the reader's own clock. */
+export interface Moment {
+  at: number;
+  /** Say the date as well: the time alone would not say which day. */
+  day?: boolean;
+}
+
+/** A piece of a sheet's sentence: words, perhaps with a record behind them, or a time. */
+export type SheetPart = { text: string; ref?: SheetTarget } | Moment;
+
+export interface SheetLine {
+  /** When it happened: at a moment, from one to another, or since one and still. */
+  when?: { from: Moment; to?: Moment; since?: boolean };
+  parts: SheetPart[];
+  /** `bad` is broken now, `warn` has to be looked at, `good` is over. */
+  tone?: 'bad' | 'warn' | 'good';
+  /** Only simulated devices are in it. */
+  lab?: boolean;
+  /** The lines this one sums up. */
+  more?: SheetLine[];
+}
+
+export interface SheetSection {
+  /**
+   * `log`, `happened`, `planned`, `incidents`, `open`, `taken`, `changes`,
+   * `devices`, `failed`, `evidence`, `known` or `nothing`. Two sections can
+   * have the same one: what could not be read is named beside what could.
+   */
+  id: string;
+  heading: string;
+  lines: SheetLine[];
+  /** The section could not be read, and why. */
+  missing?: { reason: UnavailableReason; message: string };
+}
+
+/**
+ * A shift on one sheet. The engine composes it from the records each time it
+ * is read; the page shows these lines and the printed document has the same
+ * ones, so neither can say less than the other.
+ */
+export interface Sheet {
+  sections: SheetSection[];
+}
+
+/**
+ * `handover.generate` result. Every item is a real record with its id.
+ *
+ * `log`, `happened`, `planned` and `last` are absent from a handover that an
+ * earlier version saved. The same goes for `evidence` in still older ones.
+ */
 export interface Handover {
   period: Period;
+  /** The handover before this one, which what is `known` refers to. */
+  last?: { id: string; author: string; period: Period; saved_at: number };
+  /** The lines of the shift log. */
+  log?: LogLine[] | null;
+  happened?: HandoverEvent[] | null;
+  planned?: PlannedWork[] | null;
   alerts: {
     fired: number;
     resolved: number;
-    still_open: AlertRef[];
+    /** Open when the handover was made and raised before its end. */
+    still_open: (AlertRef & Known)[];
+    /** Every acknowledgement of the period, with what was written. */
+    taken?: AlertTaken[];
     truncated: boolean;
   } | null;
   /** This feature's own records: never `null`. */
   incidents: {
-    opened: IncidentHead[];
-    resolved: IncidentHead[];
-    open: IncidentHead[];
+    opened: HandedIncident[];
+    resolved: HandedIncident[];
+    open: HandedIncident[];
   };
   changes: {
-    applied: ChangeRef[];
-    failed_or_rolled_back: ChangeRef[];
+    applied: (ChangeRef & Known)[];
+    failed_or_rolled_back: (ChangeRef & Known)[];
     /** Waiting now, whenever it was planned: what the next shift inherits. */
     awaiting_approval: ChangeRef[];
     truncated: boolean;
   } | null;
   config_changes: HandoverConfigChange[] | null;
-  devices: HandoverDevices;
+  /** Devices with more versions in the period than one read holds, by name. */
+  config_changes_cut?: string[];
+  devices: HandoverDevices | null;
   /** Only the configuration feature knows a backup was attempted and failed. */
   backups: {
-    failed: {
+    failed: ({
       device_id: string;
       device: string;
       error: string | null;
       last_backup_at: number | null;
-    }[];
+    } & Known)[];
   } | null;
-  jobs_failed: JobRef[];
+  /** Those that worked for no device, and those that failed for some of them. */
+  jobs_failed: (JobRef & Known)[] | null;
+  /** When the oldest job that is kept ended, if that was after the period began. */
+  jobs_kept_from?: number;
   /**
    * What was captured in the period, oldest first: real records with ids and
    * hashes, never their content. `null` when the table could not be read (the
    * reason is in `unavailable`), and absent altogether from a handover saved
    * before evidence existed: neither of those is "nothing was captured".
    */
-  evidence?: { captured: Evidence[] } | null;
+  evidence?: { captured: (Evidence & Known)[] } | null;
   /** Empty from `generate`; the human part is written through `handover.save`. */
   notes: string;
   unavailable: Unavailable[];
   generated_at: number;
+  /** All of the above, on one sheet. */
+  sheet: Sheet;
 }
 
 export interface HandoverSaveParams {
@@ -654,23 +873,55 @@ export interface HandoverSaveParams {
   handover?: Handover;
   /** The period, when the whole document is not being sent back. */
   since?: number;
+  /** Default now, so that what was written a moment ago is in it. */
   until?: number;
   /** The human part. The only field stored as sent. */
   notes?: string;
-  author?: string;
-  /** Update one saved earlier instead of making a new one. */
+  /** Who writes it; with `id`, who changes it. Required either way. */
+  author: string;
+  /** Change this one. Without it a new one is made, whatever else is there. */
   id?: string;
+  /**
+   * With `id`: the `updated_at` it was opened with. `conflict` when somebody
+   * changed it since; `details` ({@link HandoverConflictDetails}) has it as it
+   * is.
+   */
+  seen_at?: number;
+  /** The clock of whoever saves it, for the sentence in the audit trail. */
+  utc_offset_minutes?: number;
+}
+
+/** `details` of a `conflict` from `handover.save` and `handover.take_over`. */
+export interface HandoverConflictDetails {
+  handover: SavedHandover;
 }
 
 export interface SavedHandover {
   id: string;
   period: Period;
-  /** The server's own generated copy. */
+  /** The server's own generated copy, as it was when this was saved. */
   data: Handover;
   notes: string;
+  /** Whose it is: the name typed when it was saved. */
   author: string;
+  taken_over?: TakenOver;
+  /** Who changed it last, when that was somebody else. */
+  changed_by?: string;
   created_at: number;
+  /** When its words or its period last changed. Taking it over is no change. */
   updated_at: number;
+}
+
+/** Written once: a second person's is a `conflict` that names the first. */
+export interface TakenOver {
+  by: string;
+  at: number;
+}
+
+/** `handover.take_over`. The same name twice is the same receipt. */
+export interface HandoverTakeOverParams {
+  id: string;
+  author: string;
 }
 
 /** A saved handover as the list shows it. A `null` count had no source. */
@@ -678,6 +929,10 @@ export interface HandoverHead {
   id: string;
   period: Period;
   author: string;
+  /** Nobody has taken it over yet. Always `false` for an earlier version's. */
+  waiting: boolean;
+  taken_over?: TakenOver;
+  changed_by?: string;
   incidents_opened?: number | null;
   incidents_open?: number | null;
   alerts_fired?: number | null;
@@ -689,10 +944,17 @@ export interface HandoverHead {
 }
 
 export interface HandoverListParams {
-  /** Free text over the prose. */
+  /** Free text over the prose and the names. */
   query?: string;
+  /** Default 50, at most 500. */
   limit?: number;
   cursor?: string;
+}
+
+/** Newest first, by when their shifts ended. */
+export interface HandoverListResult {
+  handovers: HandoverHead[];
+  next_cursor: string | null;
 }
 
 export interface HandoverExportParams {
@@ -701,9 +963,60 @@ export interface HandoverExportParams {
   since?: number;
   until?: number;
   format?: Format;
+  /** Minutes east of UTC for every time in the document; default the server's. */
   utc_offset_minutes?: number;
-  /** Prose for an unsaved export. */
+  /** For one that is not saved: its words and its writer. */
   notes?: string;
+  author?: string;
+}
+
+// ------------------------------------------------------------------ shift log
+
+/** One line somebody wrote while it happened. */
+export interface LogLine {
+  id: string;
+  /** When it happened. */
+  at: number;
+  text: string;
+  /** Whom somebody rang; `text` is then what they said. */
+  called?: string;
+  author: string;
+  device?: DeviceRef;
+  /** `title` is empty when the alert could not be read as this was written. */
+  alert?: { id: string; title: string };
+  /** The incidents it went into as it was written. */
+  incident_ids: string[];
+  created_at: number;
+}
+
+export interface LogAddParams {
+  /** One line. Required, unless `called` says whom somebody rang. */
+  text: string;
+  /** Default now. Not in the future. */
+  at?: number;
+  called?: string;
+  author: string;
+  device_id?: string;
+  alert_id?: string;
+  /** Put it into this incident, whatever it is about. */
+  incident_id?: string;
+}
+
+export interface LogListParams {
+  since?: number;
+  until?: number;
+  device_id?: string;
+  alert_id?: string;
+  query?: string;
+  /** Default 100, at most 1000. */
+  limit?: number;
+  cursor?: string;
+}
+
+/** Newest first. */
+export interface LogListResult {
+  lines: LogLine[];
+  next_cursor: string | null;
 }
 
 // -------------------------------------------------------------------- reports
@@ -1122,7 +1435,7 @@ export interface SearchParams {
 }
 
 /**
- * `search.query` result. The first three are the backend's own records and
+ * `search.query` result. The first five are the backend's own records and
  * are always there; the rest come from other features with a short budget
  * each, and a source that was slow, broken or absent is `null` with its
  * reason in `partial`.
@@ -1132,6 +1445,15 @@ export interface SearchResult {
   devices: DeviceRef[];
   notes: NoteHead[];
   incidents: IncidentHead[];
+  /** Lines of the shift log. */
+  log: LogLine[];
+  /** `excerpt` is the part of the notes that matched. */
+  handovers: (HandoverHead & { excerpt: string })[];
+  /** Open ones first. Matched over the newest page only; see `alerts_truncated`. */
+  alerts: AlertRef[] | null;
+  alerts_truncated?: boolean;
+  /** Maintenance windows by name, note and site, the nearest to now first. */
+  windows: WindowHit[] | null;
   /** Matched over the newest page of changes only; see `changes_truncated`. */
   changes: ChangeRef[] | null;
   changes_truncated?: boolean;
@@ -1150,6 +1472,18 @@ export interface SearchResult {
   location: unknown | null;
   partial: Unavailable[];
   generated_at: number;
+}
+
+export interface WindowHit {
+  id: string;
+  name: string;
+  sites: string[];
+  /** Of a weekly one, the slot nearest to now. */
+  starts_at: number;
+  ends_at: number;
+  recurring?: 'weekly' | (string & {}) | null;
+  /** The part of its note that matched. */
+  excerpt: string;
 }
 
 // ---------------------------------------------------------------------- audit
@@ -1225,10 +1559,15 @@ export interface AuditActionsResult {
 /** `incidents.export` {@link IncidentsExportParams} → {@link Rendered} — the post-incident review */
 /** `handover.generate` {@link HandoverGenerateParams} → {@link Handover} */
 /** `handover.save` {@link HandoverSaveParams} → {@link SavedHandover} — the data sections are regenerated here */
-/** `handover.list` {@link HandoverListParams} → `{ handovers: `{@link HandoverHead}`[], next_cursor: string | null }` */
+/** `handover.list` {@link HandoverListParams} → {@link HandoverListResult} */
 /** `handover.get` `{ id }` → {@link SavedHandover} */
+/** `handover.take_over` {@link HandoverTakeOverParams} → {@link SavedHandover} — `conflict` names whoever did it before */
+/** `handover.give_back` `{ id }` → {@link SavedHandover} — nobody has taken it over after all */
 /** `handover.delete` `{ id }` → `{ deleted: boolean }` */
 /** `handover.export` {@link HandoverExportParams} → {@link Rendered} */
+/** `ops.log.add` {@link LogAddParams} → {@link LogLine} */
+/** `ops.log.list` {@link LogListParams} → {@link LogListResult} */
+/** `ops.log.delete` `{ id }` → `{ deleted: boolean }` — and its line on the incidents it went into */
 /** `reports.kinds` `{}` → {@link ReportsKindsResult} — what this build can report on, and why not the rest */
 /** `reports.generate` {@link ReportsGenerateParams} → {@link GeneratedReport} */
 /** `reports.save` {@link ReportsSaveParams} → {@link SavedReport} — generated here and stored */
@@ -1261,6 +1600,9 @@ export type IncidentsChangedEvent = IncidentHead | { id: string; deleted: true }
 /** `handover.changed` — a {@link HandoverHead}, or `{ id, deleted: true }`. */
 export type HandoverChangedEvent = HandoverHead | { id: string; deleted: true };
 
+/** `ops.log.changed` — a {@link LogLine}, or `{ id, deleted: true }`. */
+export type LogChangedEvent = LogLine | { id: string; deleted: true };
+
 /** `notes.changed` — a {@link NoteHead}, or `{ id, deleted: true }`. */
 export type NotesChangedEvent = NoteHead | { id: string; deleted: true };
 
@@ -1287,12 +1629,6 @@ export interface OpsSettings {
    * something that might have caused it. Default 30.
    */
   suggest_lead_minutes: number;
-  /**
-   * How far a configuration change may sit outside an applied change's own
-   * window and still count as that change's work. Beyond it the handover
-   * calls it `unplanned`. Default 10.
-   */
-  unplanned_grace_minutes: number;
   /** How many devices an availability report measures. Default 2000. */
   availability_max_devices: number;
 }

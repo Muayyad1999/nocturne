@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { RpcError } from '@/api/errors';
-import type { Evidence, EvidenceBody, EvidenceCoverage, Handover, TimelineEntry } from '@/api/types/ops';
+import type { Evidence, EvidenceBody, EvidenceCoverage, TimelineEntry } from '@/api/types/ops';
 import { fileStem } from '@/lib/capture';
 import { formatDuration } from '@/lib/format';
 import { formatDateTime } from '@/lib/time';
@@ -40,7 +40,7 @@ import {
   textPage,
   visibleText,
 } from './evidenceReading';
-import { ENTRY_WORD, RESOLVABLE_KINDS, entryLink, handoverSections, refLink } from './ops';
+import { ENTRY_WORD, RESOLVABLE_KINDS, entryLink, refLink } from './ops';
 
 // ----------------------------------------------------- real answers, as fixtures
 
@@ -662,68 +662,5 @@ describe('a file made from an item', () => {
     expect(evidenceStem({ id: 'p3a3zncp3kim7kpb', title: 'SW1 cpu' })).toBe('sw1-cpu-p3a3zncp3kim7kpb');
     expect(evidenceStem({ id: 'a1', title: '···' })).toBe('evidence-a1');
     expect(fileStem(evidenceStem({ id: 'a1', title: '-'.repeat(80) }))).toBe('evidence-a1');
-  });
-});
-
-// --------------------------------------------------------------- the handover
-
-/** The parts of a handover this section does not depend on, empty. */
-function handover(evidence: Handover['evidence'], unavailable: Handover['unavailable'] = []): Handover {
-  return {
-    period: { since: 1_000, until: 9_000 },
-    alerts: null,
-    incidents: { opened: [], resolved: [], open: [] },
-    changes: null,
-    config_changes: null,
-    devices: {
-      added: [],
-      removed: [],
-      went_down: [],
-      unreachable_now: [],
-      without_reachability_samples: 0,
-      not_measured: 0,
-    },
-    backups: null,
-    jobs_failed: [],
-    ...(evidence === undefined ? {} : { evidence }),
-    notes: '',
-    unavailable,
-    generated_at: 9_000,
-  };
-}
-
-describe('the evidence section of a handover', () => {
-  const section = (value: Handover) => handoverSections(value).find((entry) => entry.id === 'evidence');
-
-  it('lists what was captured, each item linked to the item itself and never carrying its content', () => {
-    const found = section(handover({ captured: [TERMINAL, OPERATOR] }));
-    expect(found?.summary).toBe('2 kept');
-    expect(found?.body.kind).toBe('items');
-    const items = found?.body.kind === 'items' ? found.body.items : [];
-    expect(items.map((item) => item.to)).toEqual([
-      '/ops/evidence?item=lks55ph2ugbxlatu',
-      '/ops/evidence?item=xjgc4vs5b45kt32b',
-    ]);
-    expect(items[0]?.lab).toBe(true);
-    expect(items[0]?.detail).toContain('terminal.snapshot');
-    expect(items[0]?.detail).toContain('sha256 d7587f1d4594');
-    // Text a person handed in says so here too.
-    expect(items[1]?.detail).toContain('supplied by a person');
-  });
-
-  it('says nothing was kept when the engine looked and found nothing', () => {
-    const found = section(handover({ captured: [] }));
-    expect(found?.body).toEqual({ kind: 'nothing', sentence: 'Nothing was kept as evidence in this period.' });
-  });
-
-  it('says why when the engine could not look, instead of "nothing was kept"', () => {
-    const found = section(
-      handover(null, [{ section: 'evidence', reason: 'failed', message: 'the table could not be read' }]),
-    );
-    expect(found?.body).toEqual({ kind: 'unavailable', reason: 'failed', message: 'the table could not be read' });
-  });
-
-  it('has no section at all for a handover saved before evidence existed', () => {
-    expect(section(handover(undefined))).toBeUndefined();
   });
 });

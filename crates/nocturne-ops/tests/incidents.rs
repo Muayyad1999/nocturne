@@ -6,7 +6,9 @@
 
 mod common;
 
-use common::{With, alert, backup, change, fixture, hours_ago, lab, planned_change, resolved, rpc};
+use common::{
+    With, alert, backup, change, fixture, hours_ago, lab, planned_change, resolved, rpc, wrote,
+};
 use nocturne_app::util::now_ms;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -488,20 +490,19 @@ async fn suggest_links_finds_the_change_four_minutes_before_the_outage() {
 }
 
 #[tokio::test]
-async fn a_configuration_change_an_applied_change_explains_is_marked_as_such() {
+async fn a_configuration_change_names_the_change_that_made_it() {
     let lab = lab(&["SW1"], With::all()).await;
     let app = &lab.app;
     let one = lab.id("SW1");
     let now = now_ms();
-    backup(app, &one, "hostname SW1\n", "scheduled");
-    backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
-    fixture(app).changes.lock().push(change(
-        "c1",
-        "Add VLAN 20",
-        "applied",
-        &one,
-        now - 120_000,
-        now,
+    let before = backup(app, &one, "hostname SW1\n", "scheduled");
+    let after = backup(app, &one, "hostname SW1\nvlan 20\n", "post-change");
+    // Somebody on the console, in the same second.
+    backup(app, &one, "hostname SW1\nvlan 20\nvlan 30\n", "event");
+    fixture(app).changes.lock().push(wrote(
+        change("c1", "Add VLAN 20", "applied", &one, now - 120_000, now),
+        before,
+        Some(after),
     ));
     let incident = rpc(
         app,
@@ -515,11 +516,36 @@ async fn a_configuration_change_an_applied_change_explains_is_marked_as_such() {
         json!({"id": incident["id"]}),
     )
     .await;
+    let mut configs = suggested["config_changes"].as_array().unwrap().clone();
+    configs.sort_by_key(|config| config["version_id"].as_i64());
+    assert_eq!(configs.len(), 2, "{configs:#?}");
     assert_eq!(
-        suggested["config_changes"][0]["explained_by_change"], true,
-        "somebody meant this one: {}",
-        suggested["config_changes"]
+        configs[0]["made_by"],
+        json!({"id": "c1", "title": "Add VLAN 20"})
     );
+    assert_eq!(configs[0]["explained_by_change"], true);
+    assert_eq!(
+        configs[1]["explained_by_change"], false,
+        "somebody meant the first of them, and nobody here made the second: {}",
+        configs[1]
+    );
+    assert!(configs[1].get("made_by").is_none() && configs[1].get("why").is_none());
+
+    // What cannot be settled is not called either.
+    fixture(app).fail("changes.get");
+    let suggested = rpc(
+        app,
+        "incidents.suggest_links",
+        json!({"id": incident["id"]}),
+    )
+    .await;
+    for config in suggested["config_changes"].as_array().unwrap() {
+        assert_eq!(config["explained_by_change"], false);
+        assert!(
+            config["why"].as_str().unwrap().contains("“Add VLAN 20”"),
+            "{config}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -864,7 +890,12 @@ async fn an_incident_gathers_no_line_of_the_isp_ledger_and_no_search_or_document
         None,
         "{handover}"
     );
-    let saved = rpc(app, "handover.save", json!({"since": since, "notes": ""})).await;
+    let saved = rpc(
+        app,
+        "handover.save",
+        json!({"since": since, "notes": "", "author": "mo"}),
+    )
+    .await;
     let exported = rpc(
         app,
         "handover.export",

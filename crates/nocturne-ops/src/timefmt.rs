@@ -55,6 +55,14 @@ impl Zone {
         }
     }
 
+    /// `14:05`, where the day is said elsewhere.
+    pub fn time(&self, ms: i64) -> String {
+        match self.at(ms) {
+            Some(time) => time.format("%H:%M").to_string(),
+            None => format!("{ms} ms"),
+        }
+    }
+
     /// `2026-11-13T14:05:09+03:00`, for machine-read output.
     pub fn rfc3339(&self, ms: i64) -> String {
         match self.at(ms) {
@@ -109,12 +117,14 @@ mod tests {
         let utc = Zone::resolve(Some(0)).unwrap();
         assert_eq!(utc.label(), "UTC");
         assert_eq!(utc.datetime(AT), "2026-11-13 14:05");
+        assert_eq!(utc.time(AT), "14:05");
         assert_eq!(utc.rfc3339(AT), "2026-11-13T14:05:09+00:00");
         assert_eq!(utc.stamp(AT), "20261113-1405");
 
         let riyadh = Zone::resolve(Some(180)).unwrap();
         assert_eq!(riyadh.label(), "UTC+03:00");
         assert_eq!(riyadh.datetime(AT), "2026-11-13 17:05");
+        assert_eq!(riyadh.time(AT), "17:05");
         assert_eq!(riyadh.rfc3339(AT), "2026-11-13T17:05:09+03:00");
 
         // Half-hour offsets, and a day boundary crossed backwards.

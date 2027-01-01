@@ -17,8 +17,12 @@ use nocturne_app::{App, AppBuilder, AppResult};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::model::HandoverHead;
 use crate::records::{self, Kind};
 use crate::refs::{Devices, Ref};
+use crate::shiftlog::LogLine;
+use crate::text;
+use crate::timefmt::Zone;
 
 /// What the ISP ledger's audit actions start with (`isp.customer.save`,
 /// `isp.invoice.void`, …).
@@ -77,7 +81,7 @@ pub fn network_entries(
 }
 
 /// The fields features put ids in, and what kind of record each names.
-const REFERENCE_FIELDS: [(&str, &str); 11] = [
+const REFERENCE_FIELDS: [(&str, &str); 12] = [
     ("incident_id", "incident"),
     ("change_id", "change"),
     ("alert_id", "alert"),
@@ -89,6 +93,7 @@ const REFERENCE_FIELDS: [(&str, &str); 11] = [
     ("lab_id", "lab"),
     ("policy_id", "policy"),
     ("evidence_id", "evidence"),
+    ("log_id", "log"),
 ];
 
 /// Every record an audit entry's own detail names.
@@ -115,23 +120,35 @@ fn title_of(app: &App, reference: &Ref) -> Option<String> {
         "handover" => Kind::Handover,
         "report" => Kind::Report,
         "evidence" => Kind::Evidence,
+        "log" => Kind::ShiftLog,
         _ => return None,
     };
     let head = records::head(app.store(), kind, &reference.id).ok()??;
-    let value: Value = serde_json::from_str(&head).ok()?;
-    value
-        .get("title")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .or_else(|| {
-            // A handover's head has a period rather than a title.
-            let period = value.get("period")?;
+    // Two kinds of record have no title of their own.
+    match kind {
+        Kind::Handover => {
+            let handover: HandoverHead = serde_json::from_str(&head).ok()?;
+            let zone = Zone::resolve(None).ok()?;
+            let from = match handover.author.as_str() {
+                "" => String::new(),
+                author => format!(" from {author}"),
+            };
             Some(format!(
-                "handover {} → {}",
-                period.get("since")?.as_i64()?,
-                period.get("until")?.as_i64()?
+                "handover{from}, {} ({})",
+                zone.datetime(handover.period.until),
+                zone.label()
             ))
-        })
+        }
+        Kind::ShiftLog => {
+            let line: LogLine = serde_json::from_str(&head).ok()?;
+            Some(text::cut(&line.words(), 80))
+        }
+        _ => serde_json::from_str::<Value>(&head)
+            .ok()?
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]

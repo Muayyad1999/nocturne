@@ -17,10 +17,6 @@ pub struct Settings {
     /// something that might have caused it. A configuration change four
     /// minutes before an outage is the point of the whole method.
     pub suggest_lead_minutes: u32,
-    /// How far a configuration change may sit outside an applied change's own
-    /// window and still count as that change's work. Beyond it, the handover
-    /// calls the configuration change `unplanned`.
-    pub unplanned_grace_minutes: u32,
     /// How many devices an availability report measures. Each device is a
     /// separate query over the sample store, so a report over a year of a
     /// large estate is deliberately refused rather than run for minutes.
@@ -33,7 +29,6 @@ impl Default for Settings {
             overview_cache_ms: 5_000,
             search_budget_ms: 300,
             suggest_lead_minutes: 30,
-            unplanned_grace_minutes: 10,
             availability_max_devices: 2_000,
         }
     }

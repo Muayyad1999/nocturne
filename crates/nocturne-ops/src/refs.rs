@@ -143,12 +143,21 @@ impl Devices {
 pub struct AlertRef {
     pub id: String,
     pub severity: Severity,
+    /// How bad it was in the handover before this one, when it is worse now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worse_than: Option<Severity>,
     pub title: String,
     /// `firing`, `acknowledged` or `resolved`.
     pub state: String,
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acked_at: Option<i64>,
+    /// What the last person to take it wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_note: Option<String>,
+    /// Quiet until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,10 +185,13 @@ impl AlertRef {
         AlertRef {
             id: alert.id.clone(),
             severity: alert.severity,
+            worse_than: None,
             title: alert.title.clone(),
             state: state.to_string(),
             started_at: alert.started_at,
             acked_at: alert.acked_at,
+            ack_note: alert.ack_note.clone(),
+            snoozed_until: alert.snoozed_until,
             resolved_at: alert.resolved_at,
             device_id: alert.device_id.clone(),
             device: row
@@ -286,6 +298,17 @@ pub struct JobRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub device_ids: Vec<String>,
+    /// Those of them it did not work for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+}
+
+impl JobRef {
+    /// Whether it did its work for some of its devices and not for the
+    /// others. It did end well, and the others are still without it.
+    pub fn failed_for_some(job: &Job) -> bool {
+        job.state == JobState::Succeeded && !job.failed.is_empty()
+    }
 }
 
 impl From<&Job> for JobRef {
@@ -303,6 +326,7 @@ impl From<&Job> for JobRef {
             finished_at: job.finished_at,
             error: job.error.clone(),
             device_ids: job.device_ids.clone(),
+            failed: job.failed.clone(),
         }
     }
 }

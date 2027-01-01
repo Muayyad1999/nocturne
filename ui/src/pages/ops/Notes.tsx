@@ -10,12 +10,15 @@
  * note is saved, and the links are shown as the backend reports them: a name
  * that matches nothing keeps its text and is marked unresolved, because a note
  * that names a device nobody has is worth knowing about.
+ *
+ * The note that is open is in the address (`?note=<id>`), so the audit trail,
+ * the search and a colleague can point at one.
  */
 
 import { Notebook, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
-import type { NoteHead } from '@/api/types/ops';
+import { Link, useSearchParams } from 'react-router';
+import type { Note, NoteHead } from '@/api/types/ops';
 import { Badge } from '@/design/Badge';
 import { Button } from '@/design/Button';
 import { confirm } from '@/design/Dialog';
@@ -33,16 +36,28 @@ import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
 import { plural } from '@/lib/format';
 import { useAuthor } from './author';
-import { useDeleteNote, useNote, useNotes, useSaveNote } from './data';
+import { useDeleteNote, useNote, useNotes, useSaveNote, useStillHere } from './data';
 import styles from './Notes.module.css';
 import opsStyles from './Ops.module.css';
 import { instant } from './ops';
 
+/** `?note=new`: an empty form. No record has this for an id. */
+const NEW = 'new';
+
 export function NotesTab() {
+  const [search, setSearch] = useSearchParams();
+  const named = search.get('note');
+  const writing = named === NEW;
+  const openId = named === null || named === '' || writing ? null : named;
   const [query, setQuery] = useState('');
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [writing, setWriting] = useState(false);
   const notes = useNotes({ query: query.trim() === '' ? undefined : query.trim() });
+
+  const open = (note: string | null, how: { replace?: boolean } = {}) => {
+    const next = new URLSearchParams(search);
+    if (note === null) next.delete('note');
+    else next.set('note', note);
+    setSearch(next, { replace: how.replace ?? note === null });
+  };
 
   return (
     <>
@@ -55,31 +70,27 @@ export function NotesTab() {
           className={opsStyles.filter}
         />
         <ToolbarSpacer />
-        <Button
-          variant="primary"
-          icon={Plus}
-          onClick={() => {
-            setOpenId(null);
-            setWriting(true);
-          }}
-        >
+        <Button variant="primary" icon={Plus} onClick={() => open(NEW)}>
           Write a note
         </Button>
       </Toolbar>
 
       <div className={opsStyles.columns}>
         <div className={styles.main}>
-          {writing ? (
-            <Editor key="new" id={null} onDone={(id) => { setWriting(false); setOpenId(id); }} onCancel={() => setWriting(false)} />
-          ) : openId !== null ? (
-            <Editor key={openId} id={openId} onDone={(id) => setOpenId(id)} onCancel={() => setOpenId(null)} />
+          {writing || openId !== null ? (
+            <Editor
+              key={named}
+              id={openId}
+              onDone={(id) => open(id, { replace: true })}
+              onCancel={() => open(null)}
+            />
           ) : (
             <EmptyState
               icon={Notebook}
               title="Nothing is open"
               description="Notes are the runbooks and the hard-won details: how the WAN fails over, which optic is spare, what the vendor said. A note that names a device in double brackets turns up on that device's page."
               action={
-                <Button variant="primary" icon={Plus} onClick={() => setWriting(true)}>
+                <Button variant="primary" icon={Plus} onClick={() => open(NEW)}>
                   Write a note
                 </Button>
               }
@@ -116,11 +127,8 @@ export function NotesTab() {
                   <Row
                     key={head.id}
                     head={head}
-                    current={head.id === openId && !writing}
-                    onOpen={() => {
-                      setWriting(false);
-                      setOpenId(head.id);
-                    }}
+                    current={head.id === openId}
+                    onOpen={() => open(head.id)}
                   />
                 ))}
               </ul>
@@ -172,7 +180,11 @@ function Editor({
 }) {
   const existing = useNote(id);
   const save = useSaveNote();
-  const remove = useDeleteNote();
+  // Another note can be open by the time this one is gone.
+  const stillHere = useStillHere();
+  const remove = useDeleteNote(() => {
+    if (stillHere()) onCancel();
+  });
   const [author, setAuthor] = useAuthor();
 
   const note = existing.data;
@@ -180,11 +192,17 @@ function Editor({
   const [body, setBody] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [sites, setSites] = useState<string[]>([]);
-  // One load into the form, then it is the person's: a `notes.changed` event
-  // from somebody else's save must not overwrite what is being typed.
-  const [loaded, setLoaded] = useState<string | null>(null);
-  if (note && loaded !== note.id) {
-    setLoaded(note.id);
+  const holds = (one: Note) =>
+    title === one.title &&
+    body === one.body &&
+    tags.join() === one.tags.join() &&
+    sites.join() === one.sites.join();
+  // The form has what is stored until somebody types in it. Then it is
+  // theirs: a `notes.changed` event from somebody else's save must not
+  // overwrite what is being typed.
+  const [loaded, setLoaded] = useState<Note | null>(null);
+  if (note && note !== loaded && (loaded === null || holds(loaded) || holds(note))) {
+    setLoaded(note);
     setTitle(note.title);
     setBody(note.body);
     setTags(note.tags);
@@ -192,6 +210,20 @@ function Editor({
   }
 
   if (id !== null && existing.isError) {
+    if (existing.error.code === 'not_found') {
+      return (
+        <EmptyState
+          icon={Notebook}
+          title="That note is not here any more"
+          description="Somebody deleted it, or the address is not complete. The audit trail says who."
+          action={
+            <Button variant="secondary" onClick={onCancel}>
+              Back to the notes
+            </Button>
+          }
+        />
+      );
+    }
     return (
       <ErrorState
         size="compact"
@@ -203,13 +235,7 @@ function Editor({
   }
   if (id !== null && existing.isPending) return <Skeleton shape="block" height={360} />;
 
-  const dirty =
-    note === undefined
-      ? title.trim() !== '' || body.trim() !== ''
-      : title !== note.title ||
-        body !== note.body ||
-        tags.join() !== note.tags.join() ||
-        sites.join() !== note.sites.join();
+  const dirty = note === undefined ? title.trim() !== '' || body.trim() !== '' : !holds(note);
 
   return (
     <Panel
@@ -230,7 +256,7 @@ function Editor({
                   confirmLabel: 'Delete it',
                   tone: 'danger',
                 });
-                if (sure) remove.mutate({ id }, { onSuccess: () => onCancel() });
+                if (sure) remove.mutate({ id });
               }}
             />
           )}
