@@ -1142,6 +1142,11 @@ export interface AppInfo {
 
 export interface VaultStatus {
   state: VaultState;
+  /**
+   * Why no master password opens it as things are: the `vault.key` found at
+   * start is another vault's. Absent otherwise, and once it has been opened.
+   */
+  problem?: 'foreign_key';
   /** When it came to be in this state. A vault locked anew has a new one. */
   since: number;
 }
@@ -1149,10 +1154,11 @@ export interface VaultStatus {
 /**
  * The `details` of a refusal over the vault, whichever method met it.
  * `vault_locked`: nothing can be read before somebody enters the master
- * password. The other two answer a password that was tried.
+ * password. `foreign_key` (code `conflict`): the key file is another vault's.
+ * The other two answer a password that was tried.
  */
 export interface VaultRefusal {
-  reason: 'vault_locked' | 'wrong_password' | 'busy';
+  reason: 'vault_locked' | 'wrong_password' | 'busy' | 'foreign_key';
   /** After several wrong passwords: how long the next one waits before it is looked at. */
   retry_in_ms?: number;
 }

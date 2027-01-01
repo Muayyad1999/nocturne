@@ -191,6 +191,20 @@ describe('a locked vault', () => {
     expect(field().value).toBe('correct horse');
   });
 
+  it('says that the key file is the wrong one, which no password would open', async () => {
+    vault = { state: 'locked', since: 1_000, problem: 'foreign_key' };
+    engine.answers['vault.unlock'] = () => {
+      throw new RpcError('conflict', 'the file `vault.key` belongs to another vault', { reason: 'foreign_key' });
+    };
+    await open();
+    expect(gate()?.textContent).toContain('The file vault.key belongs to another vault');
+    expect(gate()?.textContent).not.toContain('behind a master password');
+    type(MASTER);
+    await submit();
+    expect(gate()?.textContent).toContain('the file `vault.key` belongs to another vault');
+    expect(gate()?.textContent).not.toContain('That is not the master password.');
+  });
+
   it('opens with the right password, and says that what waited goes on', async () => {
     await open();
     type(MASTER);

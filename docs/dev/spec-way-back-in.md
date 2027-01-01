@@ -36,12 +36,13 @@ failed on the code before.
 | `vault.set_password` | `{new}` sets the first one; `{current, new}` changes it; `{current, remove: true}` takes it away → `VaultStatus` |
 
 ```
-VaultStatus { state: "open" | "unlocked" | "locked", since: ms }
+VaultStatus { state: "open" | "unlocked" | "locked", problem?: "foreign_key", since: ms }
 ```
 
 `open` has no master password, `unlocked` has one and is usable. `since` is when it
 became what it is. It tells one locking from the next, which is what "carry on
 without it" is remembered by. `app.info.vault` stays the plain state.
+`problem` is there when no master password would open the vault as things are (below).
 
 **`vault.changed`** `VaultStatus` is published after every change of it. An
 interface follows the event. Nothing in the engine may depend on it alone, because
@@ -82,6 +83,22 @@ What can be done instead:
   secret is still there. Each stored secret answers that it "cannot be decrypted with
   this vault key" until it is entered again.
 
+**The `vault.key` of another vault is refused**: a copy from another installation, or
+from before the vault was made anew and its secrets entered again. Taken, it would
+open nothing, and what was saved from then on could not be read once the right file
+was back. The proof is one stored secret that the key opens, whichever: one that it
+does not open proves nothing, because that may be damaged, or left from before the
+vault was made anew. A vault with nothing in it takes any key. It is asked of a file
+without a master password at the start and at [Unlock], and of one with a master
+password after the right one was entered, by `vault.unlock` and `vault.set_password`
+alike. The refusal says what to do, changes nothing and is not counted as a wrong
+password. At the start the vault stays locked, with an error in the log and
+`problem: "foreign_key"`, and the question on the screen says that the file is the
+wrong one; the file is never overwritten. With the right file back in its place,
+[Unlock] opens the vault without a restart. A key that is made because there is no
+file, for a database that holds secrets, leaves a secret of the vault's own
+(`vault:made_anew`), by which the next start knows it.
+
 **A power cut while the password is changed** leaves the old key file or the new one,
 never half of one: it is written beside the old one, synced, and then renamed. What
 such a write left lying (`vault.key.tmp`, which holds the key in the clear when the
@@ -94,6 +111,7 @@ which a device's own "wrong password" has too. What it is, is in `details`:
 |---|---|
 | `{"reason": "vault_locked"}` | Something needed a secret and the vault is locked. Nothing was tried, and it goes on when the vault is open. Every method that needs a credential can answer with it. In Rust: `AppError::vault_locked()`, `is_vault_locked()`. |
 | `{"reason": "wrong_password", "retry_in_ms"?}` | A password was tried and is not the master password. `retry_in_ms` says how long the next try will have to wait. |
+| `{"reason": "foreign_key"}`, code `conflict` | The `vault.key` that is there belongs to another vault. Nothing was changed. |
 | `{"reason": "busy"}`, code `unavailable` | Several passwords are being tried at this moment. |
 
 **Tries are slowed down.** Checking a password costs an Argon2id derivation. That is
@@ -363,7 +381,7 @@ against its logins too.
 | "a locked vault is unlocked from any page, and what waited goes on by itself" (the wrong password first, which says so and stays), "carrying on without it leaves a band on every page until the vault changes", "a changed key is refused until it is trusted by name", "under strict a new device can be accepted" | `ui/tests/way-back-in.spec.ts`: a real server and its restart, a real webhook receiver, a real SSH server that changes its key |
 | The dialog, the band, what they claim; the question about a key | `ui/src/app/VaultGate/`, `ui/src/app/HostKeyDialog/` |
 | `a_misspelled_parameter_does_not_take_the_password_away`, `the_password_can_be_changed_on_a_locked_vault_by_who_knows_it`, `a_password_is_not_repeated_even_to_say_that_it_cannot_be_one`, `wrong_passwords_slow_the_next_one_down_whichever_method_they_came_through`, `a_key_file_from_before_the_master_password_opens_the_locked_vault`, `a_vault_locked_while_its_password_is_changed_is_not_opened_unrecorded` | `crates/nocturne-app/src/vault/{rpc,attempts}.rs` |
-| `a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about` | `crates/nocturne-app/src/vault.rs` |
+| `a_change_of_the_password_that_was_cut_short_leaves_no_key_lying_about`, `a_locked_vault_is_not_opened_with_the_key_file_of_another`, `a_start_with_the_key_file_of_another_vault_leaves_it_locked_and_the_file_alone`, `the_right_password_of_another_vaults_key_file_opens_and_changes_nothing`, `a_vault_with_nothing_in_it_takes_any_key_and_a_damaged_secret_proves_nothing`, `a_vault_that_was_made_anew_still_opens_at_the_start_after` | `crates/nocturne-app/src/vault.rs` |
 | `a_changed_key_is_refused_until_it_is_trusted`, `under_strict_a_new_device_can_be_accepted`, `trusting_one_key_does_not_trust_another_shown_since_it_was_judged`, `a_wrong_key_that_comes_and_goes_is_one_finding_and_keeps_its_first_hour`, `a_key_is_known_however_its_ipv6_address_is_written` | `crates/nocturne-app/src/connect/hostkeys.rs` |
 | `a_change_is_finished_in_the_session_it_has_when_the_vault_is_locked_meanwhile`, `a_change_that_fails_its_checks_is_undone_although_the_vault_was_locked_meanwhile`, `a_session_lost_behind_a_locked_vault_leaves_the_guard_armed_and_the_record_says_why`, `a_device_whose_turn_comes_behind_the_lock_is_left_alone_and_the_record_says_why` | `crates/nocturne-changes/tests/locked.rs`, over a real SSH server |
 | What waits goes on | `crates/nocturne-monitor/src/tests/locked.rs`, `crates/nocturne-logs/tests/forwarding.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-automation/tests/{schedules,triggers}.rs`, `crates/nocturne-assistant/tests/secrets.rs` |

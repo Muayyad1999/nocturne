@@ -83,6 +83,7 @@ function Question({ since }: { since: number }) {
   /** From when to when the engine lets the next try wait, after several wrong ones. */
   const [wait, setWait] = useState({ from: 0, until: 0 });
   const standstill = useStandstill();
+  const foreign = useVault().data?.problem === 'foreign_key';
   const now = useNow(1000);
 
   const unlock = useRpcMutation<VaultStatus, VaultUnlockParams>('vault.unlock', {
@@ -121,7 +122,13 @@ function Question({ since }: { since: number }) {
       closeOnPressOutside={false}
       size="sm"
       title="Unlock Nocturne"
-      description={`Its stored passwords are behind a master password. Until it is entered, ${standstill}.`}
+      description={
+        // There may never have been a master password, and nobody finds out
+        // from a question for one that the file is the wrong one.
+        foreign
+          ? `The file vault.key belongs to another vault: it opens none of the passwords stored here. Put the right one back in its place, then enter its master password, or anything if it has none. Until then, ${standstill}.`
+          : `Its stored passwords are behind a master password. Until it is entered, ${standstill}.`
+      }
       footer={
         <>
           <Button onClick={() => carryOnWithout(since)}>Carry on without it</Button>

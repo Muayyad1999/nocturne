@@ -51,6 +51,11 @@ pub(crate) mod rpc;
 
 use attempts::Attempts;
 
+/// A secret of the vault's own, which says nothing: written when a key is made
+/// for a database that already holds secrets ([`Vault::open`]), because that
+/// key opens none of them and would be taken for another vault's.
+const MADE_ANEW: &str = "vault:made_anew";
+
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 /// The shortest master password that can be set.
@@ -83,10 +88,21 @@ pub enum VaultState {
     Locked,
 }
 
+/// Why a vault is locked that no master password would open as things are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultProblem {
+    /// The `vault.key` found at start is the key of another vault.
+    ForeignKey,
+}
+
 /// What the vault is, and since when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultStatus {
     pub state: VaultState,
+    /// What was wrong with the key file at start. Gone once it is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<VaultProblem>,
     /// When it became so, in milliseconds since the epoch: the start of the
     /// application, until something changes it. Tells one locking from the
     /// next, for an interface that was asked not to mention this one again.
@@ -115,9 +131,14 @@ pub struct Vault {
 
 impl Vault {
     /// Open the vault whose key file is `key_path`, creating a key on first run.
+    ///
+    /// A key file of another vault leaves it locked. What was saved with that
+    /// key could not be read any more once the right file is back, and the
+    /// file is left as it is, because it may be all there is of that vault.
     pub fn open(store: Arc<Store>, key_path: Option<&Path>) -> AppResult<Vault> {
         let status = |state| VaultStatus {
             state,
+            problem: None,
             since: now_ms(),
         };
         let vault = Vault {
@@ -137,16 +158,34 @@ impl Vault {
             None => {
                 let mut key = Zeroizing::new([0u8; KEY_LEN]);
                 random_bytes(key.as_mut());
+                if !vault.store.secret_ids("")?.is_empty() {
+                    tracing::warn!(
+                        "there is no vault.key, so a new one is made; the secrets stored before cannot be read with it and have to be entered again"
+                    );
+                    // Before the file: cut short in between, the next start
+                    // finds none and makes another.
+                    vault.put_with(&key, MADE_ANEW, "")?;
+                }
                 vault.write_plain(&key)?;
-                Some(key)
+                key
             }
-            Some(file) if file.mode == "password" => None,
-            Some(file) => Some(plain_key(file)?),
+            Some(file) if file.mode == "password" => return Ok(vault),
+            Some(file) => {
+                let key = plain_key(file)?;
+                if !vault.fits(&key)? {
+                    let refused = foreign_key();
+                    tracing::error!("the vault stays locked: {}", refused.message);
+                    vault.status.send_replace(VaultStatus {
+                        problem: Some(VaultProblem::ForeignKey),
+                        ..status(VaultState::Locked)
+                    });
+                    return Ok(vault);
+                }
+                key
+            }
         };
-        if key.is_some() {
-            *vault.key.write() = key;
-            vault.status.send_replace(status(VaultState::Open));
-        }
+        *vault.key.write() = Some(key);
+        vault.status.send_replace(status(VaultState::Open));
         Ok(vault)
     }
 
@@ -206,6 +245,7 @@ impl Vault {
             if changed {
                 *status = VaultStatus {
                     state,
+                    problem: None,
                     since: now_ms(),
                 };
             }
@@ -214,14 +254,40 @@ impl Vault {
         before
     }
 
+    /// Whether `key` is the key of this vault: whether it opens anything that
+    /// is stored here. One secret is enough, and one that it does not open
+    /// proves nothing: that may be damaged, or be left from before the vault
+    /// was made anew. A vault with nothing in it takes any key.
+    fn fits(&self, key: &[u8; KEY_LEN]) -> AppResult<bool> {
+        let ids = self.store.secret_ids("")?;
+        for id in &ids {
+            if let Some((nonce, ciphertext)) = self.store.secret_get(id)?
+                && decrypt(key, id, &nonce, &ciphertext).is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(ids.iter().all(|id| id == MADE_ANEW))
+    }
+
+    /// `key`, if it [`fits`](Self::fits).
+    fn fitting(&self, key: Zeroizing<[u8; KEY_LEN]>) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
+        if self.fits(&key)? {
+            Ok(key)
+        } else {
+            Err(foreign_key())
+        }
+    }
+
     /// Unlock a password-protected vault. Answers with the state it was in.
+    /// The key file of another vault is refused, and changes nothing.
     ///
     /// Costs a key derivation, which is meant to be slow, and does not
     /// count or record anything: `vault.unlock` does, and is the way in.
     pub(crate) fn unlock(&self, password: &str) -> AppResult<VaultState> {
         let file = self.require_key_file()?;
         if file.mode == "password" {
-            let key = unwrap_key(&file, password)?;
+            let key = self.fitting(unwrap_key(&file, password)?)?;
             return Ok(self.enter(Some(key), VaultState::Unlocked));
         }
         // Without a master password there is nothing to check. But a locked
@@ -229,7 +295,7 @@ impl Vault {
         // from before it was set. The next start would take that file, so it
         // is taken now; an answer of "done" that leaves the vault locked
         // would be asked for the password again and again.
-        let key = plain_key(file)?;
+        let key = self.fitting(plain_key(file)?)?;
         Ok(self.enter_from(Some(key), VaultState::Open, |state| {
             state == VaultState::Locked
         }))
@@ -258,13 +324,13 @@ impl Vault {
         new: Option<&str>,
     ) -> AppResult<VaultState> {
         let key = if self.state() == VaultState::Open {
-            self.key.read().clone().ok_or_else(AppError::vault_locked)?
+            self.key()?
         } else {
             let current = current.ok_or_else(|| {
                 AppError::invalid("the current master password is required")
                     .with_details(json!({"field": "current"}))
             })?;
-            unwrap_key(&self.require_key_file()?, current)?
+            self.fitting(unwrap_key(&self.require_key_file()?, current)?)?
         };
         match new {
             Some(password) => {
@@ -307,7 +373,12 @@ impl Vault {
 
     /// Store a secret (replacing any previous value under the same id).
     pub fn put(&self, id: &str, secret: &str) -> AppResult<()> {
-        let cipher = self.cipher()?;
+        self.put_with(&*self.key()?, id, secret)
+    }
+
+    fn put_with(&self, key: &[u8; KEY_LEN], id: &str, secret: &str) -> AppResult<()> {
+        let cipher = XChaCha20Poly1305::new_from_slice(key)
+            .map_err(|_| AppError::internal("bad key length"))?;
         let mut nonce = [0u8; NONCE_LEN];
         random_bytes(&mut nonce);
         let ciphertext = cipher
@@ -326,19 +397,10 @@ impl Vault {
         let Some((nonce, ciphertext)) = self.store.secret_get(id)? else {
             return Ok(None);
         };
-        let cipher = self.cipher()?;
-        let nonce: [u8; NONCE_LEN] = nonce.try_into().map_err(|_| corrupt_secret(id))?;
-        let plaintext = cipher
-            .decrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: &ciphertext,
-                    aad: id.as_bytes(),
-                },
-            )
-            .map_err(|_| corrupt_secret(id))?;
-        String::from_utf8(plaintext)
-            .map(|text| Some(Zeroizing::new(text)))
+        let key = self.key()?;
+        let plaintext = decrypt(&key, id, &nonce, &ciphertext).ok_or_else(|| corrupt_secret(id))?;
+        std::str::from_utf8(&plaintext)
+            .map(|text| Some(Zeroizing::new(text.to_string())))
             .map_err(|_| corrupt_secret(id))
     }
 
@@ -358,11 +420,8 @@ impl Vault {
         Ok(())
     }
 
-    fn cipher(&self) -> AppResult<XChaCha20Poly1305> {
-        let guard = self.key.read();
-        let key = guard.as_ref().ok_or_else(AppError::vault_locked)?;
-        XChaCha20Poly1305::new_from_slice(key.as_ref())
-            .map_err(|_| AppError::internal("bad key length"))
+    fn key(&self) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
+        self.key.read().clone().ok_or_else(AppError::vault_locked)
     }
 
     fn read_key_file(&self) -> AppResult<Option<KeyFile>> {
@@ -532,6 +591,27 @@ fn unwrap_key(file: &KeyFile, password: &str) -> AppResult<Zeroizing<[u8; KEY_LE
     Ok(Zeroizing::new(key))
 }
 
+/// What is stored under `id`, or `None` when this is not the key for it.
+fn decrypt(
+    key: &[u8; KEY_LEN],
+    id: &str,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
+    let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
+    XChaCha20Poly1305::new_from_slice(key)
+        .ok()?
+        .decrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: ciphertext,
+                aad: id.as_bytes(),
+            },
+        )
+        .ok()
+        .map(Zeroizing::new)
+}
+
 /// The key out of a file that no master password protects.
 fn plain_key(file: KeyFile) -> AppResult<Zeroizing<[u8; KEY_LEN]>> {
     if file.mode != "plain" {
@@ -571,6 +651,15 @@ pub(crate) fn too_short() -> AppError {
         "the master password needs at least {MIN_PASSWORD} characters"
     ))
     .with_details(json!({"field": "new"}))
+}
+
+/// Not the file's fault, and not a wrong password: the file is somebody
+/// else's, or from before this vault was made anew.
+fn foreign_key() -> AppError {
+    AppError::conflict(
+        "the file `vault.key` belongs to another vault: it opens none of the secrets stored here. Put the right `vault.key` back in its place; without one, move this file away and restart Nocturne, which then makes a new key, and enter the secrets again",
+    )
+    .with_details(json!({ "reason": "foreign_key" }))
 }
 
 fn corrupt(detail: &str) -> AppError {
@@ -791,5 +880,123 @@ mod tests {
         let vault = Vault::open(Arc::new(Store::open(&db).unwrap()), Some(&key_path)).unwrap();
         let message = vault.get("s").unwrap_err().message;
         assert!(message.contains("vault.key"), "{message}");
+    }
+
+    /// Who has neither the password nor an old copy moves `vault.key` away.
+    /// The new key opens nothing of what is stored, and is still the key.
+    #[test]
+    fn a_vault_that_was_made_anew_still_opens_at_the_start_after() {
+        let (dir, open) = vault_on_disk();
+        open().put("s", "value").unwrap();
+        std::fs::remove_file(dir.path().join("vault.key")).unwrap();
+        for _ in 0..3 {
+            let vault = open();
+            assert_eq!(vault.state(), VaultState::Open);
+            assert!(vault.get("s").is_err(), "it has to be entered again");
+        }
+        open().put("s", "entered again").unwrap();
+        assert_eq!(open().get("s").unwrap().unwrap().as_str(), "entered again");
+    }
+
+    fn vault_on_disk() -> (tempfile::TempDir, impl Fn() -> Vault) {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, key_path) = (dir.path().join("n.db"), dir.path().join("vault.key"));
+        let open =
+            move || Vault::open(Arc::new(Store::open(&db).unwrap()), Some(&key_path)).unwrap();
+        (dir, open)
+    }
+
+    /// The key file of another installation, as it is or behind `password`.
+    fn of_another_vault(password: Option<&str>) -> Vec<u8> {
+        let (dir, open) = vault_on_disk();
+        if password.is_some() {
+            open().set_password(None, password).unwrap();
+        } else {
+            open();
+        }
+        std::fs::read(dir.path().join("vault.key")).unwrap()
+    }
+
+    fn assert_foreign(refused: AppResult<VaultState>) {
+        let refused = refused.unwrap_err();
+        assert!(refused.message.contains("another vault"), "{refused:?}");
+        assert!(!is_wrong_password(&refused), "nobody guessed: {refused:?}");
+    }
+
+    #[test]
+    fn a_locked_vault_is_not_opened_with_the_key_file_of_another() {
+        let (dir, open) = vault_on_disk();
+        let key_path = dir.path().join("vault.key");
+        open().put("s", "value").unwrap();
+        let right = std::fs::read(&key_path).unwrap();
+        open().set_password(None, Some("correct horse")).unwrap();
+        let vault = open();
+
+        std::fs::write(&key_path, of_another_vault(None)).unwrap();
+        assert_foreign(vault.unlock("whatever"));
+        assert_eq!(vault.state(), VaultState::Locked);
+        assert!(
+            vault.put("t", "x").is_err(),
+            "the right file could not open what is saved with the wrong one"
+        );
+
+        std::fs::write(&key_path, right).unwrap();
+        vault.unlock("whatever").unwrap();
+        assert_eq!(vault.get("s").unwrap().unwrap().as_str(), "value");
+    }
+
+    #[test]
+    fn a_start_with_the_key_file_of_another_vault_leaves_it_locked_and_the_file_alone() {
+        let (dir, open) = vault_on_disk();
+        let key_path = dir.path().join("vault.key");
+        open().put("s", "value").unwrap();
+        let right = std::fs::read(&key_path).unwrap();
+        let foreign = of_another_vault(None);
+        std::fs::write(&key_path, &foreign).unwrap();
+
+        let vault = open();
+        assert_eq!(vault.state(), VaultState::Locked);
+        assert_eq!(vault.status().problem, Some(VaultProblem::ForeignKey));
+        assert!(vault.put("t", "x").is_err());
+        assert_foreign(vault.unlock("whatever"));
+        assert_eq!(std::fs::read(&key_path).unwrap(), foreign);
+
+        std::fs::write(&key_path, right).unwrap();
+        vault.unlock("whatever").unwrap();
+        assert_eq!(vault.status().problem, None);
+        assert_eq!(vault.get("s").unwrap().unwrap().as_str(), "value");
+    }
+
+    #[test]
+    fn the_right_password_of_another_vaults_key_file_opens_and_changes_nothing() {
+        let (dir, open) = vault_on_disk();
+        let key_path = dir.path().join("vault.key");
+        open().put("s", "value").unwrap();
+        let foreign = of_another_vault(Some("battery staple"));
+        std::fs::write(&key_path, &foreign).unwrap();
+
+        let vault = open();
+        assert_foreign(vault.unlock("battery staple"));
+        assert_foreign(vault.set_password(Some("battery staple"), None));
+        assert_eq!(vault.state(), VaultState::Locked);
+        assert_eq!(std::fs::read(&key_path).unwrap(), foreign);
+        assert!(is_wrong_password(&vault.unlock("not it").unwrap_err()));
+    }
+
+    #[test]
+    fn a_vault_with_nothing_in_it_takes_any_key_and_a_damaged_secret_proves_nothing() {
+        let (dir, open) = vault_on_disk();
+        open();
+        std::fs::write(dir.path().join("vault.key"), of_another_vault(None)).unwrap();
+        let vault = open();
+        assert_eq!(vault.state(), VaultState::Open);
+
+        vault.put("a", "damaged").unwrap();
+        vault.put("b", "value").unwrap();
+        vault.store.secret_put("a", &[7; NONCE_LEN], b"?").unwrap();
+        drop(vault);
+        let vault = open();
+        assert_eq!(vault.state(), VaultState::Open);
+        assert_eq!(vault.get("b").unwrap().unwrap().as_str(), "value");
     }
 }
