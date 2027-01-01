@@ -8,7 +8,7 @@
  * speaks to the computer instead of typing.
  */
 
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { create } from 'zustand';
 import { allowsGlobalShortcuts, isEditableTarget, matchesShortcut } from '@/lib/keyboard';
 
@@ -20,24 +20,42 @@ export interface Verb {
   run: () => void;
 }
 
-interface Letters {
-  /** What the pages on screen can do, the innermost last. */
-  sets: readonly { id: number; verbs: readonly Verb[] }[];
-  on: boolean;
-  help: boolean;
+export interface VerbSet {
+  id: number;
+  verbs: readonly Verb[];
+  /** The part of the page they are about. */
+  part?: RefObject<HTMLElement | null> | undefined;
+  /** What a letter is about while the focus is in none of the parts: the highest. */
+  rank: number;
 }
 
-export const useLetters = create<Letters>(() => ({ sets: [], on: true, help: false }));
+interface Letters {
+  /** What the parts of the page on screen can do. */
+  sets: readonly VerbSet[];
+  on: boolean;
+  help: boolean;
+  /** Where the focus was when the list of keys was asked for. */
+  askedFrom: Element | null;
+}
+
+export const useLetters = create<Letters>(() => ({ sets: [], on: true, help: false, askedFrom: null }));
 
 export const letters = {
   switch: (on: boolean) => useLetters.setState({ on }),
-  help: (help: boolean) => useLetters.setState({ help }),
+  help: (help: boolean) => useLetters.setState(help ? { help, askedFrom: document.activeElement } : { help }),
 };
 
 let nextId = 1;
 
-/** The verbs of a page, for as long as it is on screen. */
-export function useVerbs(verbs: readonly Verb[]): void {
+/**
+ * The verbs of a part of the page, for as long as it is on screen. Two parts
+ * may each have an `E`: the one the focus is in is meant, and with the focus in
+ * neither the one with the higher `rank` (a list before the tree beside it).
+ */
+export function useVerbs(
+  verbs: readonly Verb[],
+  { part, rank = 0 }: { part?: RefObject<HTMLElement | null>; rank?: number } = {},
+): void {
   const latest = useRef(verbs);
   useLayoutEffect(() => {
     latest.current = verbs;
@@ -50,9 +68,15 @@ export function useVerbs(verbs: readonly Verb[]): void {
     const steady = latest.current.map(
       (verb): Verb => ({ ...verb, run: () => latest.current.find((one) => one.key === verb.key)?.run() }),
     );
-    useLetters.setState((state) => ({ sets: [...state.sets, { id, verbs: steady }] }));
+    useLetters.setState((state) => ({ sets: [...state.sets, { id, verbs: steady, part, rank }] }));
     return () => useLetters.setState((state) => ({ sets: state.sets.filter((set) => set.id !== id) }));
-  }, [text]);
+  }, [text, part, rank]);
+}
+
+/** The parts in the order a letter asks them. */
+export function inOrder(sets: readonly VerbSet[], target: EventTarget | null): VerbSet[] {
+  const isIn = (set: VerbSet) => target instanceof Node && set.part?.current?.contains(target) === true;
+  return [...sets].sort((a, b) => Number(isIn(b)) - Number(isIn(a)) || b.rank - a.rank || b.id - a.id);
 }
 
 /** Whether a key pressed there is somebody else's: a field, a menu, a dialog. */
@@ -64,10 +88,10 @@ function isTaken(event: KeyboardEvent): boolean {
   return target instanceof Element && target.closest('[role="menu"], [role="listbox"], [role="dialog"]') !== null;
 }
 
-/** The verb a key stands for now; the innermost page has the first word. */
+/** The verb a key stands for now. */
 export function verbFor(event: KeyboardEvent, { sets, on }: Pick<Letters, 'sets' | 'on'>): Verb | undefined {
   if (!on || isTaken(event)) return undefined;
-  for (const { verbs } of [...sets].reverse()) {
+  for (const { verbs } of inOrder(sets, event.target)) {
     const verb = verbs.find((one) => matchesShortcut(event, one.key));
     if (verb) return verb;
   }

@@ -7,7 +7,7 @@ import { Kbd } from '@/design/Kbd';
 import { Switch } from '@/design/Switch';
 import type { Door } from '../door/useDoor';
 import { useMine } from '../shared/usePlaces';
-import { letters, useLetterKeys, useLetters } from './verbs';
+import { inOrder, letters, useLetterKeys, useLetters, type Verb } from './verbs';
 import styles from './Letters.module.css';
 
 /** What `places.mine` keeps it under. */
@@ -15,13 +15,16 @@ const SHOW = 'letters';
 
 export function Letters({ door }: { door: Door }) {
   const { mine, set } = useMine();
-  const { sets, on, help } = useLetters();
+  const { sets, on, help, askedFrom } = useLetters();
   const kept = mine?.shows[SHOW] !== false;
   useEffect(() => letters.switch(kept), [kept]);
   useLetterKeys({ undo: () => void door.undoLast(), redo: () => void door.redoLast() });
 
-  // One letter stands once, with what it does on the innermost page.
-  const verbs = new Map([...sets].flatMap((one) => one.verbs).map((verb) => [verb.key, verb.label]));
+  // One letter stands once, with what it does where the focus was.
+  const verbs = new Map<string, Verb>();
+  for (const verb of inOrder(sets, askedFrom).flatMap((set) => set.verbs)) {
+    if (!verbs.has(verb.key)) verbs.set(verb.key, verb);
+  }
 
   return (
     <Dialog
@@ -36,7 +39,7 @@ export function Letters({ door }: { door: Door }) {
       }
     >
       <dl className={styles.keys} data-off={!on || undefined}>
-        {[...verbs].map(([key, label]) => (
+        {[...verbs].map(([key, { label }]) => (
           <div key={key}>
             <dt>
               <Kbd shortcut={key} />
