@@ -2199,7 +2199,7 @@ cli:
             ..ConfigSpec::default()
         };
         assert!(silent.why_not_computed().unwrap().contains("by hand"));
-        for id in ["cisco_ios", "huawei_vrp", "juniper_junos"] {
+        for id in ["cisco_ios", "arista_eos", "juniper_junos"] {
             let platform = Registry::builtin().0.get(id).unwrap();
             assert_eq!(platform.profile.config.why_not_computed(), None, "{id}");
         }

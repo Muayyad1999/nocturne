@@ -742,7 +742,7 @@ mod tests {
     fn a_device_that_kept_part_of_a_failed_change_is_said_to_have_it() {
         let change: ChangeDetail = serde_json::from_value(serde_json::json!({
             "id": "c1", "title": "guest queue", "state": "partially_applied",
-            "created_at": 1_000,
+            "created_at": 1_000, "updated_at": 3_000,
             "targets": [{"device_id": "d1", "result": {
                 "state": "left_as_is", "started_at": 2_000, "finished_at": 3_000,
                 "error": "the device rejected line 2",
