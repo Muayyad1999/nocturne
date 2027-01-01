@@ -1,0 +1,1 @@
+[{"name": "m a kind the platform does not have is a failure", "file": "crates/nocturne-app/src/collect.rs", "old": ".find(|problem| problem.code != ProblemCode::Unsupported)?;", "new": ".find(|_| true)?;", "test": "cargo test -p nocturne-app --lib -- collect"}]
