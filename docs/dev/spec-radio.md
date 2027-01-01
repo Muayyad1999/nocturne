@@ -2963,12 +2963,14 @@ again.
 The existing guard (`config.guard`) means "the device reloads into its
 **saved** configuration unless told not to". RouterOS has no
 saved-versus-running distinction, so its dead-man must carry the undo
-itself. That is a different thing, so it is a different block: `radio.guard`,
-used only by typed radio targets, whose rollback the planner built from
-templates. `config.guard` for RouterOS stays `null`. Text that came from a
-`Lines` change, typed by a person or drafted by a model, is therefore never
-placed inside a device-side script, and an ordinary RouterOS change is armed
-with nothing, as today.
+itself. That is a different thing, so it is a different block: `radio.guard`.
+`config.guard` for RouterOS stays `null`. In this specification it is armed
+for typed radio targets only, whose rollback the planner built from
+templates: nothing a person typed or a model drafted ever stands in the
+revert of a radio change. What arms it, reads it back and takes it away is
+written once, in `nocturne_drivers::guard`, and knows nothing of radios; the
+piece that gives an ordinary RouterOS change a way back uses the same code
+and the same block, and its own rules are in `features/changes.md`.
 
 ```yaml
 radio:
@@ -2977,21 +2979,25 @@ radio:
     body:                         # what the device runs, in this order
       - '/system scheduler remove [find name={name}]'     # first: it can fire once, whatever the revert does
       - '{rollback}'                                      # the plan's rollback lines
-      - ':log info "{name} ran"'                          # the mark: proof that the lines before it ran
+      - ':log info ("{name}" . " ran")'                  # the mark: proof that the lines before it ran. Put together when it
+                                                          # runs, so that the text looked for stands in no entry and no command
     join: '; '
     escape: [['\', '\\'], ['"', '\"'], ['$', '\$']]       # replacements applied to the joined body: data, not Rust
     arm: ['/system scheduler add name={name} start-time=startup interval={delay} on-event="{body}"']
-    delay: '{seconds}s'
+    delay: '{seconds}s'           # {seconds} is the interval the engine chose, not the delay that was wanted
+    counts_from: device_start     # or `arming`: whether the first run comes one interval after the entry was added
+    probe_s: 157680000            # five years: the interval of the entry that shows where the count began
     clock:                                                # the device's own time; read-only
       command: '/system clock print'
       fields: { time: 'time: (\S+)', date: 'date: (\S+)' }
       instant: '{date} {time}'
-      formats: ['%b/%d/%Y %H:%M:%S', '%Y-%m-%d %H:%M:%S']   # version 6, version 7: remembered, R5 records both
+      formats: ['%b/%d/%Y %H:%M:%S', '%Y-%m-%d %H:%M:%S']   # version 6, version 7
     check: '/system scheduler print detail without-paging where name="{name}"'      # read-only
     armed:
       run_count: 'run-count=(\d+)'
-      next_run: 'next-run=(\S+( \S+)?)'
-      formats: ['%b/%d/%Y %H:%M:%S', '%Y-%m-%d %H:%M:%S']
+      next_run: 'next-run=(\S+(?:\s+\d+:\S+)?)'   # a long entry may be wrapped between the two
+      # version 7; version 6 in another year, on another day, today
+      formats: ['%Y-%m-%d %H:%M:%S', '%b/%d/%Y %H:%M:%S', '%b/%d %H:%M:%S', '%H:%M:%S']
     tolerance_s: 10
     mark_read:                                            # read-only
       command: '/log print without-paging where message~"{name} ran"'
@@ -3013,6 +3019,11 @@ parts out of the answer, `instant` joins them, and `formats` is a list tried
 in order, written in a small fixed set of tokens (`%Y %m %d %e %b %a %H %M
 %S` and literal characters; month and day names in English, in any case).
 The engine has one parser for that token set and knows no vendor's dates.
+A format of the next run may leave out the year, or the whole date: the text
+is then the next such moment **from the device's own clock on**, over midnight
+and over the New Year. An entry that is overdue goes on printing the moment it
+should have run, which would read as tomorrow's; so a next run further ahead
+than the entry's own interval is overdue, never "23 hours left".
 A text that fits no format is "the device's time could not be read", and
 then nothing is sent. The device's uptime comes from the `facts` kind.
 
@@ -3022,22 +3033,46 @@ it said at arming; it is never compared with Nocturne's clock. So its time
 zone, and whether it is right at all, do not matter, and nothing needs a zone
 token or the device's offset. What matters is that the clock is not
 **stepped** while a revert is armed, because then the device's figure for the
-time left means nothing, and that is read: with every read of the guard the
+time left can no longer be read, though the revert itself still comes on
+time, and that is seen: with every read of the guard the
 executor reads the clock too, and a device whose time has moved on by more
 or less than the link's clock did since the arming, beyond `tolerance_s`, has
 had its clock stepped. The change is then not confirmed (`rollback.rs`).
 
 Why this form:
 
-* **`start-time=startup interval={delay}`** is the form the vendor's reference
-  page for the scheduler (version 7.26) describes: "With a non-zero interval
-  the first run comes one interval after startup (or one interval after the
-  entry is added while the router runs)". The form with `interval=` alone
-  leaves the start at "the time when the entry is added", which is the case
-  the manual's own two examples disagree about. And one entry covers a reboot
-  with the guard armed: the device reverts one interval after it comes back
-  up. A change during which the device restarted is never confirmed: the
-  executor reads the uptime at arming and again before it confirms.
+* **`start-time=startup`, never an entry without a start time.** Tried on
+  7.16.2 and 6.49.17: an entry without one goes by the calendar. It comes late
+  by every step of the clock backwards, and days late after a power cut that
+  lost the clock, which on a board without a battery is every power cut. One
+  with `start-time=startup` counts from the device's start and no clock moves
+  it.
+* **It runs on a grid, and the interval is chosen for it.** Such an entry runs
+  at whole multiples of its interval after the start, and not, as the vendor's
+  reference page has it, one interval after it was added: with the wanted
+  delay `D` as the interval it would run at any moment from now to `D`. So the
+  engine chooses, among the intervals from `D` to `4D`, the one whose next
+  multiple **after now** is the nearest that leaves the time the line takes (10
+  s, and on the second try twice what the first took) and `D` after it. Counted
+  from when the line should have arrived it would not do: with a multiple in
+  between, a line that is quicker than that is run at once. None of this is a
+  maker's rule but arithmetic, and a device that counts from the arming
+  (`counts_from: arming`, the lab's) needs none of it. There is always such an
+  interval, and the entry is then due within half a minute of `D` (worked out
+  for delays of 40 s to 1,800 s and up to a year and more of uptime).
+* **Where the grid begins is asked of the scheduler.** It begins to count 20
+  to 42 s after the uptime does, by another span at every start, so the uptime
+  is of no use. The probe is the same entry with nothing in it and an interval
+  of `probe_s`, longer than any device has been up: its next run less that
+  interval is where the count began. It is read together with the clock and
+  removed before the guard is armed, also when the reading failed; it carries
+  the guard's name, so that one left behind by a lost session is found. A
+  profile that says `device_start` without a `probe_s` does not load.
+* **One entry covers a restart with the guard armed.** The device then reverts
+  one interval after its scheduler has come up: at most `4D`, and "four times
+  the delay and a minute" is what a person is told. A change during which the
+  device restarted is never confirmed: the executor reads the uptime at arming
+  and again before it confirms.
 * **The commands sit in `on-event` directly**, which the same page allows:
   no script object, no mismatch between a script's policy and the entry's,
   one thing to add, one to remove, one to look for.
@@ -3049,12 +3084,20 @@ Why this form:
 
 How the pipeline uses it:
 
-* **Armed means read back, with the time.** After arming, `check` and `clock`
-  are read together. The entry must be present, its run count zero, and its
-  next run within `tolerance_s` of now plus the delay **on the device's own
-  clock**, both read through the declared formats. An entry that is
-  missing, has run, or is due early or not at all stops the change with
-  nothing sent. That clock reading, with the link's clock beside it, is the
+* **Armed means read back, with the time.** After arming, `clock` and `check`
+  are read together, in this order. The entry must be present, its run count
+  zero, and its next run, **on the device's own clock** and through the
+  declared formats: within `tolerance_s` of now plus the delay where the device
+  counts from the arming; where it counts from its start, no nearer than the
+  delay less the ten seconds the line was given to arrive, and no further than
+  the chosen interval. An entry due at the wrong moment is taken away and armed
+  once more, from a fresh probe; after the second time, and at once for an
+  entry that is missing or has run, the entry is taken away and the change
+  stops with nothing sent. **"The guard's due time", wherever this file says
+  it, is the one that was read back**, and not the delay that was wanted; where
+  the device restarted since, it is read again once the device answers, and
+  until then it is four times the delay and a minute after the device's last
+  sign of life. That clock reading, with the link's clock beside it, is the
   reference for every later one.
 * **The time left is the device's figure.** Whenever the executor needs to
   know how long it has, it reads `check` and `clock` again; a clock that was
@@ -3065,22 +3108,31 @@ How the pipeline uses it:
   once, in the read-back right after arming. Everywhere else "has not run"
   means the entry is present **and its mark is not in the log**. The mark
   lives in the device's log, which on RouterOS is by default a memory log of
-  a fixed number of lines that a restart clears (remembered; R5 records
-  whether a mark survives one), so a mark can be lost, and nothing is ever
-  decided by its absence alone. Where the entry is gone, the radio's values
-  decide: the old values mean the change is home, recorded as `guard_fired`
-  when the mark is there and as "the revert ran or was removed; its mark
-  could not be found" when it is not; any other values mean `failed`, and a
-  person is told. What is reported of a leftover is whether its mark is
+  a fixed number of lines that a restart clears (seen on version 6), so a
+  mark can be lost, and nothing is ever decided by its absence alone. Nor is
+  a mark left where a line before it failed: the entry is then gone, the
+  values are not the old ones, and no mark says that it ran. Where the entry
+  is gone, the radio's values decide: the old values mean the change is home,
+  recorded as `put_back` when the mark is there and as "the revert ran or was
+  removed; its mark could not be found" when it is not; any other values mean
+  `failed`, and a person is told. What is reported of a leftover is whether its mark is
   there, never a count.
+* **No guard is ever given more time.** A radio change never needs it: its
+  deadlines are fixed when it is planned. Another change that does arms a new
+  entry and reads it back, and only then removes the old one: there is no
+  moment without one.
 * **Disarming is a read, a removal and a read.** The entry must exist, with
   no mark in the log, before it is removed (a removal that matches nothing is
   remembered to answer nothing, so "no error" proves nothing), and `check`
   must show it absent afterwards; that read is what closes the ledger entry.
-  Until it does, no later phase starts. On the way home there is one more
+  Until it does, no later phase starts. When it does not, the engine reads
+  once more; if the entry is still there, or still cannot be read, the device
+  ends with the switch armed (`guard_fired`: it will fire), the change says
+  when, its ledger entry stays open, and nothing more is sent to that device.
+  On the way home there is one more
   ending, and it is not a failed disarm: the entry is already gone and the
   radio is on the old values. The device did what the guard is for, and the
-  change is `rolled_back`, as `guard_fired` or with the sentence above.
+  change is `rolled_back`, as `put_back` or with the sentence above.
 * **The configuration comparison** ignores, while a guard is armed, exactly
   the export line that matches `line` with **this change's** name, and
   requires it gone afterwards. Nothing is added to `config.ignore`, which
@@ -3096,22 +3148,21 @@ How the pipeline uses it:
   the one radio plan allowed while that refusal stands, besides a move home
   going ahead of a ledger entry on the slave under the exception of
   `plan.rs` step 2 (which removes nothing). It cannot be done
-  as a `Lines` change. On RouterOS a `Lines` change cannot be predicted,
-  fails its configuration check and is rolled back, and that rollback is
-  not planned: `apply.rs::roll_back` derives its lines on the spot with
-  `hier::remediate`, and `remediate_routeros` begins by adding back, word
-  for word, every line of the stored configuration that the device no
-  longer has (read in the code). The stored configuration holds the
-  scheduler entry. A person would remove the leftover and the pipeline
-  would put it back, armed from that moment, with the revert of some
-  earlier night.
+  as a `Lines` change. Where the engine works a way back out by itself
+  (`hier::remediate`, on every device type whose profile does not say
+  `config.computed: false`), a change that fails a check adds back every line
+  of the stored configuration that the device no longer has, and the stored
+  configuration holds the entry: a person would remove the leftover and the
+  pipeline would put it back, armed from that moment, with the revert of some
+  earlier night. And on no device type does a `Lines` change read that the
+  entry is gone, or close the ledger.
 * **A leftover is never re-armed**, by three rules, none of which trusts the
   planner alone. (1) No change of any kind is planned, and none is sent, on
   a device whose configuration holds a line that matches a profile's
   `radio.guard.line`: the generic planner sees it in the base configuration
   it already fetches and the drift check sees it again before sending. The
-  only exceptions are `RadioGuardRemove` and the radio change whose own
-  entry it is. (2) The planner refuses any change, restores included, one of
+  only exceptions are `RadioGuardRemove` and the change whose own entry it
+  is. (2) The planner refuses any change, restores included, one of
   whose commands **or rollback lines** matches `line`. (3) Every rollback
   the engine derives, the one after a failed check and the undo of an older
   change alike, leaves out each derived line that matches a profile's
@@ -3121,24 +3172,32 @@ How the pipeline uses it:
   a leftover is removed by its own change and by no other (`rollback.rs`).
   A stored version that holds an armed revert (a nightly backup taken while
   a leftover sat on the device) cannot arm it again by any road.
-* A dead-man that fired is reported as today's `guard_fired`, with what the
-  device did and when.
+* **A revert that has run has a state of its own.** The change engine's
+  `guard_fired` says of a device that its switch is still armed and **will**
+  fire, and other features count on that. A device whose revert has run ends
+  as `put_back`, with what it did and when. The delivery that adds the state
+  (F4b) adds it to `TargetState` on both sides and to the words the page has
+  for it (`TARGET_STATE_LABEL`, `targetStateTone`).
 
-Everything RouterOS-specific in that block is assembled from documented
-parts, and **none of it has been run.** Not known: whether `[find ...]`
-inside a quoted `on-event` is evaluated when the entry is added or when it
-runs; whether the lines after the self-removal run; the policies the entry
-needs; what a stepped clock does to the next run; how each version prints
-a date; all of version 6. That is why `RadioGuardDrill` exists, and why its
-result is a proof and not a hope.
+The frame of that block (the entry, its quoting, the self-removal, the mark,
+the clock, the grid and the forms of a date) has run on RouterOS 7.16.2 and
+6.49.17, Cloud Hosted Routers with the administrator's account: `[find ...]`
+inside the quoted body is stored as text and evaluated when it runs, the lines
+after the self-removal run, no mark is found while it is armed, and a router
+that was restarted while it was armed, with its clock set years back, undid
+the change by itself within `4D`. **No part of it has run on a board with a
+radio**: not known are the radio's own line inside it, and the policies the
+entry needs under a narrower account. That is why `RadioGuardDrill` exists,
+and why its result is a proof and not a hope.
 
 **The drill**, two stages in one change. It needs no proof to be planned: it
 is how a proof is made.
 
 1. The guard with a body of the removal and the mark only: nothing touches
-   the radio. The executor polls `check` and records when the entry
-   disappeared. It passes only if that is within the tolerance of the delay
-   (`drill_delay_s`, 60), the device's clock was not stepped meanwhile, and
+   the radio. It is armed for `drill_delay_s` (60). The executor polls `check`
+   and records when the entry disappeared. It passes only if that is within
+   the tolerance of the due time read back at arming, the device's clock was
+   not stepped meanwhile, and
    `mark_read` shows the mark. This proves the timer, the quoting of the
    frame, the self-removal, and that lines after it run, under the account
    and the policies the real change will use. A guard that fires at once, or
@@ -3194,7 +3253,9 @@ the meantime. Rejected too: a script object named by the scheduler entry
 `cisco_ios` keeps its reload timer. The lab's radio has a revert of this same
 kind (below), so arming at the exec prompt, the escaping, the read-back with
 the time and the leftover check all run in a lab, on a body that holds a
-quoted string and on times that need the declared formats.
+quoted string and on times that need the declared formats. It counts from the
+arming, so the probe and the choice of the interval do not: those are tested
+in `nocturne-drivers`, against what the two RouterOS versions answered.
 
 ### `verify.rs`
 
