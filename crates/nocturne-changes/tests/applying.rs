@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use nocturne_app::jobs::JobState;
 use serde_json::json;
 
 /// A low-risk change to a port, which needs no guard and no confirmation.
@@ -164,7 +165,7 @@ async fn a_configuration_that_changed_since_planning_is_a_conflict() {
     let job = try_job(app, "changes.apply", json!({"id": id}))
         .await
         .unwrap();
-    assert_eq!(job.state, nocturne_app::jobs::JobState::Succeeded);
+    assert_eq!(job.state, JobState::Failed);
     let after = app.rpc("changes.get", json!({"id": id})).await.unwrap();
     assert_eq!(target_state(&after), "failed");
     assert_eq!(after["state"], "failed");
@@ -290,6 +291,41 @@ async fn a_ping_that_stops_working_rolls_the_change_back() {
     assert_eq!(ping["ok"], false, "{ping}");
     assert!(ping["detail"].as_str().unwrap().contains("0%"), "{ping}");
     assert_eq!(lab.fake("SW1").running_config(), before);
+}
+
+#[tokio::test]
+async fn a_change_that_held_is_no_failed_job_because_a_step_went_wrong() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    // The change goes in and verifies; the device then refuses to save.
+    lab.fake("SW1").with(|state| {
+        state.outputs.insert(
+            "write memory".into(),
+            "% Error opening nvram:/startup-config (Device or resource busy)".into(),
+        );
+    });
+    let change = planned(app, &lab.id("SW1"), desk_change(), json!({})).await;
+    approve(app, &change).await.expect("approve");
+    let job = try_job(app, "changes.apply", json!({"id": change["id"]}))
+        .await
+        .expect("the change is applied");
+    // The step is an error in the log, and the change is in force: a job that
+    // did what it should has not failed, and names no device that did.
+    assert!(
+        job.log
+            .iter()
+            .any(|line| line.level == "error" && line.message.contains("save")),
+        "{:?}",
+        job.log
+    );
+    assert_eq!((job.state, job.error), (JobState::Succeeded, None));
+    assert!(job.failed.is_empty());
+    assert!(!job.message.contains("failed"), "{}", job.message);
+    let change = app
+        .rpc("changes.get", json!({"id": change["id"]}))
+        .await
+        .unwrap();
+    assert_eq!(target_state(&change), "applied");
 }
 
 #[tokio::test]
