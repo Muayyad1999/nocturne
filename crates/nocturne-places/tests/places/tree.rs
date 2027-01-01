@@ -316,6 +316,7 @@ async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
             {"op": "gear.save", "name": "CAM-3", "kind": "camera"},
             {"op": "gear.save", "name": "LONELY", "kind": "camera"},
             {"op": "gear.save", "name": "PDU", "kind": "switch", "ports": "8"},
+            {"op": "gear.save", "name": "CONSOLES", "kind": "switch", "ports": "8"},
         ]))
         .await;
     world
@@ -334,10 +335,11 @@ async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
             // It is plugged into a socket, and nobody knows what is behind.
             {"op": "cable.connect", "a": "LONELY", "b": "Panel C 9"},
             {"op": "cable.connect", "a": "PDU 1", "b": "CORE 9", "cable": {"kind": "power"}},
+            {"op": "cable.connect", "a": "CONSOLES 1", "b": "CORE 10", "cable": {"kind": "console"}},
         ]))
         .await;
     let all = [
-        "CORE", "ACCESS", "ATTIC", "LOBBY", "CAM-1", "CAM-2", "CAM-3", "LONELY", "PDU",
+        "CORE", "ACCESS", "ATTIC", "LOBBY", "CAM-1", "CAM-2", "CAM-3", "LONELY", "PDU", "CONSOLES",
     ];
     assert_eq!(
         on(&world, &all).await,
@@ -349,6 +351,7 @@ async fn what_a_thing_hangs_on_is_told_from_what_does_not_say_which_is_above() {
             "ATTIC 2",
             "ATTIC",
             "CORE 7",
+            "-",
             "-",
             "-",
         ]
