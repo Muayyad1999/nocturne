@@ -68,7 +68,10 @@ async fn an_incident_opened_from_an_alert_gathers_a_timeline_that_says_where_eac
         incident["title"],
         "SW1 is not answering".replace("SW1", &one)
     );
-    assert_eq!(incident["severity"], "sev1", "critical becomes sev1");
+    assert_eq!(
+        incident["severity"], "sev3",
+        "one device is one device, however loud its rule is"
+    );
     assert_eq!(incident["started_at"], json!(started));
     assert_eq!(incident["state"], "open");
     assert_eq!(incident["device_ids"], json!([one]));
@@ -154,7 +157,7 @@ async fn an_incident_opened_from_an_alert_gathers_a_timeline_that_says_where_eac
         json!({"id": id, "change_ids": ["c1"], "author": "mo"}),
     )
     .await;
-    assert_eq!(linked["linked"], json!(["change `c1`"]));
+    assert_eq!(linked["linked"], json!(["the change “Shut Gi0/3”"]));
     assert!(linked["timeline_entries_added"].as_u64().unwrap() >= 2);
     let created = entry(&linked, "change:c1:created");
     assert_eq!(created["ts"], json!(started - 600_000));
@@ -350,7 +353,7 @@ async fn acknowledge_assign_resolve_and_reopen_each_stamp_a_time_and_a_status_en
         entry["text"]
             .as_str()
             .unwrap_or_default()
-            .contains("resolved → open: the replacement optic failed too")
+            .contains("Reopened: the replacement optic failed too")
     }));
     assert_eq!(
         back["root_cause"], "A failing optic in Gi0/24.",
@@ -671,7 +674,7 @@ async fn the_export_is_a_review_document_whose_timeline_carries_its_evidence() {
             .unwrap()
             .starts_with("incident-hq-offline-")
     );
-    assert!(markdown.contains("**Severity:** sev1"));
+    assert!(markdown.contains("**Severity:** Sev 3"));
     assert!(markdown.contains("**Devices:** SW1"));
     assert!(markdown.contains("**Times shown in:** UTC"));
     assert!(markdown.contains("## Timeline"));
@@ -682,7 +685,10 @@ async fn the_export_is_a_review_document_whose_timeline_carries_its_evidence() {
     );
     assert!(markdown.contains("## Root cause\n\nA contractor cut the fibre."));
     assert!(markdown.contains("| no | bury the duct |"));
-    assert!(markdown.contains("- alert a1"));
+    assert!(
+        markdown.contains(&format!("- alert: {one} is not answering")),
+        "a linked record is named, not numbered: {markdown}"
+    );
 
     // The same document in the other three formats.
     let html = rpc(
@@ -700,7 +706,7 @@ async fn the_export_is_a_review_document_whose_timeline_carries_its_evidence() {
     )
     .await;
     let document: Value = serde_json::from_str(value["content"].as_str().unwrap()).unwrap();
-    assert_eq!(document["meta"]["Severity"], "sev1");
+    assert_eq!(document["meta"]["Severity"], "Sev 3");
     let csv = rpc(
         app,
         "incidents.export",

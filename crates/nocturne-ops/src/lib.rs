@@ -24,6 +24,7 @@ pub mod model;
 pub mod notes;
 pub mod overview;
 pub mod planned;
+pub mod propose;
 pub mod reach;
 pub mod records;
 pub mod redact;
@@ -38,6 +39,7 @@ pub mod sources;
 pub mod text;
 pub mod timefmt;
 pub mod timeline;
+pub mod times;
 pub mod trail;
 
 use std::sync::OnceLock;

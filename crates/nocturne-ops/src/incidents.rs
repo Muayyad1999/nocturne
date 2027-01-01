@@ -13,21 +13,27 @@
 //! meantime: a note written while a link was gathering its events is still
 //! there afterwards.
 
+use std::collections::{BTreeMap, HashSet};
+
 use nocturne_app::util::{new_id, now_ms};
 use nocturne_app::{App, AppBuilder, AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::evidence;
-use crate::model::{Entry, EntryKind, FollowUp, Incident, IncidentHead, Severity, State};
+use crate::model::{
+    EntryKind, FollowUp, Incident, IncidentHead, Severity, State, TimeFrom, TimeSet, Written,
+};
+use crate::propose;
 use crate::records::{self, Kind, Query, Record, Tx};
-use crate::refs::Devices;
+use crate::refs::{Devices, Period, Ref};
 use crate::render::{Cell, Document, Exhibit, Format, Section, Table};
 use crate::settings;
-use crate::sources::{self, Severity as AlertSeverity};
+use crate::sources;
 use crate::text;
 use crate::timefmt::{self, Zone};
-use crate::timeline;
+use crate::timeline::{self, Gathered};
+use crate::times::{self, Given, Moment};
 
 const WHAT: &str = "incident";
 
@@ -52,6 +58,7 @@ fn record(incident: &Incident) -> AppResult<Record> {
 pub(crate) fn parse(body: &str) -> AppResult<Incident> {
     let mut incident: Incident = serde_json::from_str(body)?;
     forget_ledger(&mut incident);
+    timeline::tell_once(&mut incident);
     Ok(incident)
 }
 
@@ -179,8 +186,13 @@ pub(crate) fn modify_in<T>(
         .body(Kind::Incident, id)?
         .ok_or_else(|| AppError::not_found(format!("{WHAT} `{id}`")))?;
     let mut incident = parse(&body)?;
+    let before = fields(&incident)?;
+    // Before the change, which stamps what it writes with it; and later than
+    // the one before it on any clock, because "has somebody written since"
+    // is asked of this number.
+    incident.updated_at = now_ms().max(incident.updated_at + 1);
     let value = change(&mut incident)?;
-    incident.updated_at = now_ms();
+    stamp(&mut incident, &before)?;
     incident.sort_timeline();
     tx.put(Kind::Incident, &record(&incident)?)?;
     Ok((incident, value))
@@ -197,8 +209,77 @@ pub(crate) fn modify<T>(
     Ok((incident, value))
 }
 
+/// What a person can write into an incident, by the name of the field.
+fn fields(incident: &Incident) -> AppResult<BTreeMap<&'static str, Value>> {
+    Ok(BTreeMap::from([
+        ("title", json!(incident.title)),
+        ("severity", json!(incident.severity)),
+        ("state", json!(incident.state)),
+        ("started_at", json!(incident.started_at)),
+        ("mitigated_at", json!(incident.mitigated_at)),
+        ("resolved_at", json!(incident.resolved_at)),
+        ("assignee", json!(incident.assignee)),
+        ("device_ids", json!(incident.device_ids)),
+        ("summary", json!(incident.summary)),
+        ("impact", json!(incident.impact)),
+        ("root_cause", json!(incident.root_cause)),
+        ("follow_ups", serde_json::to_value(&incident.follow_ups)?),
+    ]))
+}
+
+/// The fields that are not what they were.
+fn changed(
+    incident: &Incident,
+    before: &BTreeMap<&'static str, Value>,
+) -> AppResult<Vec<&'static str>> {
+    Ok(fields(incident)?
+        .into_iter()
+        .filter(|(field, value)| before.get(field) != Some(value))
+        .map(|(field, _)| field)
+        .collect())
+}
+
+/// Write down when each changed field was changed. Whoever did it has
+/// already put their name there ([`signed`]).
+fn stamp(incident: &mut Incident, before: &BTreeMap<&'static str, Value>) -> AppResult<()> {
+    let at = incident.updated_at;
+    for field in changed(incident, before)? {
+        let written = incident
+            .written
+            .entry(field.to_string())
+            .or_insert_with(|| Written {
+                at,
+                by: String::new(),
+            });
+        if written.at != at {
+            *written = Written {
+                at,
+                by: String::new(),
+            };
+        }
+    }
+    Ok(())
+}
+
+/// Put `by` under every field that is not what it was before.
+fn signed(
+    incident: &mut Incident,
+    before: &BTreeMap<&'static str, Value>,
+    by: &str,
+) -> AppResult<Vec<&'static str>> {
+    let at = incident.updated_at;
+    let changed = changed(incident, before)?;
+    for field in &changed {
+        let by = by.trim().to_string();
+        incident
+            .written
+            .insert(field.to_string(), Written { at, by });
+    }
+    Ok(changed)
+}
+
 /// An incident as `get` returns it: the record, with its devices resolved
-/// against the inventory as it is now.
+/// against the inventory as it is now, and its links by name.
 fn detailed(app: &App, incident: &Incident) -> AppResult<Value> {
     let mut value = serde_json::to_value(incident)?;
     let devices = Devices::load(app)?;
@@ -209,14 +290,47 @@ fn detailed(app: &App, incident: &Incident) -> AppResult<Value> {
             .map(|id| devices.reference(id))
             .collect::<Vec<_>>(),
     )?;
-    value["gaps"] = json!(
-        incident
-            .timeline
-            .iter()
-            .filter(|entry| entry.kind == EntryKind::Gap)
-            .count()
-    );
+    let named = |kind: &str, ids: &[String]| -> Value {
+        ids.iter()
+            .map(|id| json!({"id": id, "title": incident.titles.get(&format!("{kind}:{id}"))}))
+            .collect()
+    };
+    value["alerts"] = named("alert", &incident.alert_ids);
+    value["changes"] = named("change", &incident.change_ids);
+    if let Some(value) = value.as_object_mut() {
+        value.remove("titles");
+    }
+    value["gaps"] = json!(gaps(incident));
     Ok(value)
+}
+
+/// `incidents.get`. An incident an earlier version stored has links and no
+/// names for them: they are asked for, and stay unknown when nobody answers.
+async fn get(app: &App, id: &str) -> AppResult<Value> {
+    let mut incident = load(app, id)?;
+    for id in &incident.alert_ids {
+        let key = format!("alert:{id}");
+        if incident.titles.contains_key(&key) {
+            continue;
+        }
+        match sources::alert(app, id).await {
+            Ok(Some(alert)) => incident.titles.insert(key, alert.title),
+            Ok(None) => continue,
+            Err(_) => break,
+        };
+    }
+    for id in &incident.change_ids {
+        let key = format!("change:{id}");
+        if incident.titles.contains_key(&key) {
+            continue;
+        }
+        match sources::change(app, id).await {
+            Ok(Some(change)) => incident.titles.insert(key, change.title),
+            Ok(None) => continue,
+            Err(_) => break,
+        };
+    }
+    detailed(app, &incident)
 }
 
 /// Ask every source what happened to the things `incident` points at.
@@ -224,11 +338,15 @@ fn detailed(app: &App, incident: &Incident) -> AppResult<Value> {
 /// This waits for other features, so it is never done inside a transaction:
 /// the entries are gathered for the incident as the caller means it to be,
 /// and absorbed afterwards into the incident as it then is.
-async fn gather(app: &App, incident: &Incident) -> Vec<Entry> {
+async fn gather(app: &App, incident: &Incident) -> Gathered {
     let devices = Devices::load(app).unwrap_or_else(|_| Devices::empty());
-    timeline::gather(app, incident, &devices, now_ms())
-        .await
-        .all()
+    timeline::gather(app, incident, &devices, now_ms()).await
+}
+
+/// Put what was gathered onto the incident; returns how many entries are new.
+fn absorb(incident: &mut Incident, mut gathered: Gathered) -> usize {
+    incident.titles.append(&mut gathered.titles);
+    incident.absorb(gathered.all())
 }
 
 fn gaps(incident: &Incident) -> usize {
@@ -237,15 +355,6 @@ fn gaps(incident: &Incident) -> usize {
         .iter()
         .filter(|entry| entry.kind == EntryKind::Gap)
         .count()
-}
-
-fn severity_from_alert(severity: AlertSeverity) -> Severity {
-    match severity {
-        AlertSeverity::Critical => Severity::Sev1,
-        AlertSeverity::High => Severity::Sev2,
-        AlertSeverity::Medium => Severity::Sev3,
-        AlertSeverity::Low | AlertSeverity::Info => Severity::Sev4,
-    }
 }
 
 // --------------------------------------------------------------------- list
@@ -416,7 +525,15 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
         updated_at: now,
         ..Incident::default()
     };
-    let mut from = "by hand".to_string();
+    let by = params.author.trim().to_string();
+    incident.times.started = Some(match params.started_at {
+        Some(at) => {
+            times::not_ahead(at, "the beginning", now)?;
+            times::known_by(at, &by, &[], now)
+        }
+        None => times::by_the_clock(&by, now),
+    });
+    let mut from = String::new();
     if let Some(alert_id) = &params.from_alert {
         let alert = sources::alert(app, alert_id)
             .await
@@ -426,10 +543,20 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
             incident.title = alert.title.clone();
         }
         if params.severity.is_none() {
-            incident.severity = severity_from_alert(alert.severity);
+            let proposal = propose::of_alert(app, &alert, &Devices::load(app)?).await?;
+            incident.severity = proposal.severity;
         }
         if params.started_at.is_none() {
             incident.started_at = alert.started_at;
+        }
+        if incident.started_at == alert.started_at {
+            incident.times.started = Some(TimeSet {
+                from: TimeFrom::Record,
+                set_at: now,
+                by,
+                reference: Some(Ref::new("alert", alert.id.clone())),
+                what: Some(format!("“{}” was raised", alert.title)),
+            });
         }
         if let Some(device_id) = &alert.device_id
             && !incident.device_ids.contains(device_id)
@@ -439,7 +566,7 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
         if !incident.alert_ids.contains(alert_id) {
             incident.alert_ids.push(alert_id.clone());
         }
-        from = format!("from alert `{alert_id}`");
+        from = format!(" from the alert “{}”", alert.title);
     }
     if incident.title.trim().is_empty() {
         return Err(AppError::invalid(
@@ -449,15 +576,20 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
     incident.timeline.push(timeline::status_entry(
         &format!("{}:opened", incident.id),
         &format!(
-            "Incident opened {from} as {}: {}",
-            incident.severity.as_str(),
-            incident.title
+            "Opened{from} as {}{}",
+            incident.severity.label(),
+            // The alert's title says it already when it was taken over.
+            match params.from_alert.is_some() && params.title.is_none() {
+                true => String::new(),
+                false => format!(": {}", incident.title),
+            }
         ),
         &params.author,
         now,
+        now,
     ));
     let gathered = gather(app, &incident).await;
-    incident.absorb(gathered);
+    absorb(&mut incident, gathered);
     let gaps = gaps(&incident);
     save_new(app, &mut incident)?;
     app.audit(
@@ -465,7 +597,7 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
         incident.device_ids.first().map(String::as_str),
         format!(
             "Opened {} incident `{}`",
-            incident.severity.as_str(),
+            incident.severity.label(),
             incident.title
         ),
         json!({
@@ -486,28 +618,193 @@ pub async fn create(app: &App, params: CreateParams) -> AppResult<Value> {
 #[serde(default)]
 pub struct UpdateParams {
     pub id: String,
+    /// The `updated_at` of what the person was looking at. What somebody
+    /// else has written into the same field since is then a conflict.
+    pub seen_at: Option<i64>,
     pub title: Option<String>,
     pub severity: Option<Severity>,
     pub state: Option<State>,
     pub summary: Option<String>,
     pub impact: Option<String>,
     pub root_cause: Option<String>,
+    /// The whole list.
     pub follow_ups: Option<Vec<FollowUp>>,
+    /// One of them: added, or ticked when it is there by the same words.
+    pub follow_up: Option<FollowUp>,
     pub assignee: Option<String>,
+    /// The whole list.
     pub device_ids: Option<Vec<String>>,
+    /// Devices that have nothing to do with it after all.
+    pub remove_device_ids: Vec<String>,
     pub started_at: Option<i64>,
+    pub mitigated_at: Option<i64>,
+    /// When it was over, which is not when somebody says so.
+    pub resolved_at: Option<i64>,
     /// Why, for a state change that wants a reason (reopening).
     pub note: Option<String>,
     pub author: String,
 }
 
-/// Apply the changes, stamp the times a state change implies, and leave a
+impl UpdateParams {
+    fn given(&self) -> Given {
+        Given {
+            started: self.started_at,
+            mitigated: self.mitigated_at,
+            resolved: self.resolved_at,
+        }
+    }
+}
+
+/// The fields this would write over that somebody has written since the
+/// person looked, with something else than they now want there.
+fn overtaken(incident: &Incident, params: &UpdateParams) -> Vec<&'static str> {
+    let Some(seen_at) = params.seen_at else {
+        return Vec::new();
+    };
+    let since = |field: &str| {
+        incident
+            .written
+            .get(field)
+            .is_some_and(|written| written.at > seen_at)
+    };
+    let other =
+        |wanted: &Option<String>, is: &str| wanted.as_ref().is_some_and(|wanted| wanted != is);
+    // One that is mitigated by now can still be resolved: that goes on from
+    // what the other did and takes nothing back.
+    let back = params.state.is_some_and(|state| {
+        let step = |state| match state {
+            State::Open => 0,
+            State::Mitigated => 1,
+            State::Resolved => 2,
+        };
+        step(state) < step(incident.state)
+    });
+    [
+        ("title", other(&params.title, &incident.title)),
+        (
+            "severity",
+            params
+                .severity
+                .is_some_and(|severity| severity != incident.severity),
+        ),
+        ("state", back),
+        ("summary", other(&params.summary, &incident.summary)),
+        ("impact", other(&params.impact, &incident.impact)),
+        (
+            "root_cause",
+            other(&params.root_cause, &incident.root_cause),
+        ),
+        (
+            "follow_ups",
+            params
+                .follow_ups
+                .as_ref()
+                .is_some_and(|wanted| *wanted != incident.follow_ups),
+        ),
+        ("assignee", other(&params.assignee, &incident.assignee)),
+        (
+            "device_ids",
+            params
+                .device_ids
+                .as_ref()
+                .is_some_and(|wanted| *wanted != incident.device_ids),
+        ),
+        (
+            "started_at",
+            params
+                .started_at
+                .is_some_and(|at| at != incident.started_at),
+        ),
+        (
+            "mitigated_at",
+            incident.mitigated_at.is_some()
+                && params.mitigated_at.is_some()
+                && params.mitigated_at != incident.mitigated_at,
+        ),
+        (
+            "resolved_at",
+            incident.resolved_at.is_some()
+                && params.resolved_at.is_some()
+                && params.resolved_at != incident.resolved_at,
+        ),
+    ]
+    .into_iter()
+    .filter(|(field, differs)| *differs && since(field))
+    .map(|(field, _)| field)
+    .collect()
+}
+
+/// A field as a sentence names it.
+fn in_words(field: &str) -> &'static str {
+    match field {
+        "title" => "title",
+        "severity" => "severity",
+        "state" => "state",
+        "summary" => "summary",
+        "impact" => "impact",
+        "root_cause" => "cause",
+        "follow_ups" => "follow-ups",
+        "assignee" => "who has it",
+        "device_ids" => "devices",
+        "started_at" => "beginning",
+        "mitigated_at" => "mitigation",
+        "resolved_at" => "end",
+        _ => "something",
+    }
+}
+
+fn words_of(fields: &[&str]) -> String {
+    fields
+        .iter()
+        .map(|field| in_words(field))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What an update did.
+#[derive(Debug, Default)]
+struct Moved {
+    /// What goes onto the timeline, one line for each.
+    words: Vec<String>,
+    /// The fields that are not what they were.
+    fields: Vec<&'static str>,
+    /// The times that were corrected: from, to.
+    times: BTreeMap<&'static str, (i64, i64)>,
+}
+
+/// A line of the timeline that is about to be written: its words, when it
+/// was, and what its id ends with.
+struct Line {
+    text: String,
+    at: i64,
+    mark: &'static str,
+}
+
+/// Move the line that says the incident reached this state to when it did.
+fn move_line(incident: &mut Incident, mark: &str, at: i64) {
+    let ending = format!(":{mark}");
+    // An earlier version's line names it by its arrow.
+    let arrow = format!("→ {mark}");
+    let line = incident
+        .timeline
+        .iter_mut()
+        .filter(|entry| entry.kind == EntryKind::Status)
+        .filter(|entry| entry.id.ends_with(&ending) || entry.text.contains(&arrow))
+        // Reopened and resolved again: the last one is the one that holds.
+        .max_by_key(|entry| entry.source.gathered_at);
+    if let Some(line) = line {
+        line.ts = at;
+    }
+}
+
+/// Apply the changes, set the times a state change implies, and leave a
 /// `status` entry for each thing that moved.
 fn apply_update(
     incident: &mut Incident,
     params: &UpdateParams,
+    moments: &[Moment],
     now: i64,
-) -> AppResult<Vec<String>> {
+) -> AppResult<Moved> {
     for (what, prose) in [
         ("an incident's summary", &params.summary),
         ("an incident's impact", &params.impact),
@@ -518,35 +815,69 @@ fn apply_update(
             text::prose(what, prose)?;
         }
     }
-    let mut moved: Vec<String> = Vec::new();
+    let overtaken = overtaken(incident, params);
+    if !overtaken.is_empty() {
+        return Err(AppError::conflict(format!(
+            "this incident has been changed since it was read: {}",
+            words_of(&overtaken)
+        ))
+        .with_details(json!({"fields": overtaken})));
+    }
+    let before = fields(incident)?;
+    let author = params.author.trim();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut say = |text: String| {
+        lines.push(Line {
+            text,
+            at: now,
+            mark: "",
+        })
+    };
     if let Some(title) = &params.title {
         if title.trim().is_empty() {
             return Err(AppError::invalid("an incident needs a title"));
         }
         if *title != incident.title {
-            moved.push(format!("Retitled from `{}` to `{title}`", incident.title));
+            say(format!("Renamed from “{}” to “{title}”", incident.title));
             incident.title = title.clone();
         }
     }
     if let Some(severity) = params.severity
         && severity != incident.severity
     {
-        moved.push(format!(
-            "Severity changed from {} to {}",
-            incident.severity.as_str(),
-            severity.as_str()
+        say(format!(
+            "{} instead of {}",
+            severity.label(),
+            incident.severity.label()
         ));
         incident.severity = severity;
     }
-    if let Some(assignee) = &params.assignee
-        && *assignee != incident.assignee
-    {
-        moved.push(if assignee.trim().is_empty() {
-            "Unassigned".to_string()
-        } else {
-            format!("Assigned to {assignee}")
-        });
-        incident.assignee = assignee.clone();
+    if let Some(to) = &params.assignee {
+        let to = to.trim();
+        let from = incident.assignee.trim().to_string();
+        // Taking it is the one act of saying "I am looking at it" and of
+        // having it, and is told as one.
+        let takes = !to.is_empty() && to == author;
+        let acks = takes
+            && incident.acked_at.is_none()
+            && params.state.unwrap_or(incident.state).is_open();
+        if to != from || acks {
+            say(match (to, from.as_str()) {
+                ("", from) => format!("{from} does not have it any more"),
+                (to, from) if takes && !from.is_empty() && from != to => {
+                    format!("Taken by {to}, from {from}")
+                }
+                (to, _) if takes => format!("Taken by {to}"),
+                (to, _) => format!("Given to {to}"),
+            });
+        }
+        if to != from {
+            incident.assignee = to.to_string();
+        }
+        if acks {
+            incident.acked_at = Some(now);
+            incident.acked_by = to.to_string();
+        }
     }
     if let Some(summary) = &params.summary {
         incident.summary = summary.clone();
@@ -560,65 +891,175 @@ fn apply_update(
     if let Some(follow_ups) = &params.follow_ups {
         incident.follow_ups = follow_ups.clone();
     }
+    if let Some(follow_up) = &params.follow_up {
+        let words = follow_up.text.trim();
+        if words.is_empty() {
+            return Err(AppError::invalid("a follow-up needs some text"));
+        }
+        text::prose("a follow-up", words)?;
+        match incident
+            .follow_ups
+            .iter_mut()
+            .find(|known| known.text.trim() == words)
+        {
+            Some(known) => known.done = follow_up.done,
+            None => incident.follow_ups.push(FollowUp {
+                text: words.to_string(),
+                done: follow_up.done,
+            }),
+        }
+    }
     if let Some(device_ids) = &params.device_ids {
         let mut ids = device_ids.clone();
         ids.sort();
         ids.dedup();
         incident.device_ids = ids;
     }
-    if let Some(started_at) = params.started_at
-        && started_at != incident.started_at
-    {
-        moved.push("The start time was corrected".to_string());
-        incident.started_at = started_at;
+    incident
+        .device_ids
+        .retain(|id| !params.remove_device_ids.contains(id));
+
+    // ---- the state, and when it was reached
+    let (was, state) = (incident.state, params.state.unwrap_or(incident.state));
+    if state == State::Resolved && state != was && incident.root_cause.trim().is_empty() {
+        return Err(AppError::invalid(
+            "an incident is resolved with a cause: set `root_cause` in the same call",
+        ));
     }
-    if let Some(state) = params.state
-        && state != incident.state
-    {
-        let was = incident.state;
-        let why = params
-            .note
-            .as_deref()
-            .map(str::trim)
-            .filter(|note| !note.is_empty())
-            .map(|note| format!(": {note}"))
-            .unwrap_or_default();
-        match state {
-            State::Mitigated => {
-                incident.mitigated_at = Some(now);
-                incident.resolved_at = None;
+    let placed = times::place(incident, state, params.given(), author, moments, now)?;
+    let why = params
+        .note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(|note| format!(": {note}"))
+        .unwrap_or_default();
+    if state != was {
+        let at = |time: Option<i64>| time.unwrap_or(now);
+        let (text, at, mark) = match state {
+            State::Mitigated if was == State::Resolved => {
+                ("Not resolved after all, but mitigated", now, "")
             }
-            State::Resolved => {
-                if incident.root_cause.trim().is_empty() {
-                    return Err(AppError::invalid(
-                        "an incident is resolved with a cause: set `root_cause` in the same call",
-                    ));
-                }
-                incident.mitigated_at = incident.mitigated_at.or(Some(now));
-                incident.resolved_at = Some(now);
-            }
-            State::Open => {
-                // Reopening: it is happening again, so neither time holds.
-                incident.mitigated_at = None;
-                incident.resolved_at = None;
-            }
+            State::Mitigated => ("Mitigated", at(placed.mitigated), "mitigated"),
+            State::Resolved => ("Resolved", at(placed.resolved), "resolved"),
+            State::Open => ("Reopened", now, ""),
+        };
+        // Said on the way from open to resolved: two things happened.
+        if state == State::Resolved
+            && was == State::Open
+            && params.mitigated_at.is_some()
+            && let Some(at) = placed.mitigated.filter(|at| Some(*at) != placed.resolved)
+        {
+            lines.push(Line {
+                text: "Mitigated".into(),
+                at,
+                mark: "mitigated",
+            });
         }
+        lines.push(Line {
+            text: format!("{text}{why}"),
+            at,
+            mark,
+        });
         incident.state = state;
-        moved.push(format!("{} → {}{why}", was.as_str(), state.as_str()));
     }
+    let mut corrected = BTreeMap::new();
+    let pairs = [
+        (
+            "started_at",
+            Some(incident.started_at),
+            Some(placed.started),
+            &placed.times.started,
+        ),
+        (
+            "mitigated_at",
+            incident.mitigated_at,
+            placed.mitigated,
+            &placed.times.mitigated,
+        ),
+        (
+            "resolved_at",
+            incident.resolved_at,
+            placed.resolved,
+            &placed.times.resolved,
+        ),
+    ];
+    for (field, from, to, set) in pairs {
+        let (Some(from), Some(to)) = (from, to) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        if field != "started_at" {
+            move_line(incident, field.trim_end_matches("_at"), to);
+        }
+        // A mitigation that nobody spoke of only follows the end.
+        if field == "mitigated_at" && params.mitigated_at.is_none() {
+            continue;
+        }
+        corrected.insert(field, (from, to));
+        let by_record = set
+            .as_ref()
+            .and_then(|set| set.what.as_deref())
+            .map(|what| format!(", when {what}"))
+            .unwrap_or_default();
+        lines.push(Line {
+            text: format!(
+                "The {} was corrected: {} {}{by_record}",
+                in_words(field),
+                timefmt::duration((to - from).abs()),
+                if to < from { "earlier" } else { "later" },
+            ),
+            at: now,
+            mark: "",
+        });
+    }
+    incident.started_at = placed.started;
+    incident.mitigated_at = placed.mitigated;
+    incident.resolved_at = placed.resolved;
+    incident.times = placed.times;
+
     // The position in the timeline is part of the id, so that two updates
     // landing in the same millisecond — resolved and reopened at once, in a
     // test or on a fast machine — cannot collide and lose one of the two.
     let already = incident.timeline.len();
-    for (index, what) in moved.iter().enumerate() {
+    let mut moved = Moved {
+        times: corrected,
+        ..Moved::default()
+    };
+    for (index, line) in lines.into_iter().enumerate() {
+        let mark = match line.mark {
+            "" => String::new(),
+            mark => format!(":{mark}"),
+        };
         incident.timeline.push(timeline::status_entry(
-            &format!("{}:{now}:{}", incident.id, already + index),
-            what,
-            &params.author,
+            &format!("{}:{now}:{}{mark}", incident.id, already + index),
+            &line.text,
+            author,
+            line.at,
             now,
         ));
+        moved.words.push(line.text);
     }
+    moved.fields = signed(incident, &before, author)?;
     Ok(moved)
+}
+
+/// A conflict with the record as it is now, so that a page can show both.
+fn with_the_record(app: &App, id: &str, err: AppError) -> AppError {
+    let Some(fields) = err
+        .details
+        .as_ref()
+        .filter(|_| err.code == "conflict")
+        .and_then(|details| details.get("fields").cloned())
+    else {
+        return err;
+    };
+    match load(app, id).and_then(|incident| detailed(app, &incident)) {
+        Ok(incident) => err.with_details(json!({"fields": fields, "incident": incident})),
+        Err(_) => err,
+    }
 }
 
 pub async fn update(app: &App, params: UpdateParams) -> AppResult<Value> {
@@ -626,31 +1067,73 @@ pub async fn update(app: &App, params: UpdateParams) -> AppResult<Value> {
     // On a copy first: it refuses what cannot be done before anything is
     // asked of another feature, and it says which devices to gather for — a
     // device added to the incident brings its own history with it.
-    let mut draft = load(app, &params.id)?;
-    apply_update(&mut draft, &params, now)?;
+    let stored = load(app, &params.id)?;
+    let refuse = |err| with_the_record(app, &params.id, err);
+    let mut draft = stored.clone();
+    apply_update(&mut draft, &params, &[], now).map_err(refuse)?;
+    let moments = match params.given().any() {
+        true => times::look(app, &draft).await?.moments,
+        false => Vec::new(),
+    };
     let gathered = gather(app, &draft).await;
+    let gone: Vec<String> = stored
+        .device_ids
+        .iter()
+        .filter(|id| !draft.device_ids.contains(id))
+        .cloned()
+        .collect();
+    let stays: HashSet<String> = gathered
+        .entries
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect();
+    let mut brought = match gone.is_empty() {
+        true => HashSet::new(),
+        false => timeline::brought_by(app, &stored, &gone),
+    };
+    brought.retain(|id| !stays.contains(id));
     let (incident, (moved, gaps)) = modify(app, &params.id, |incident| {
-        let moved = apply_update(incident, &params, now)?;
-        incident.absorb(gathered);
+        let moved = apply_update(incident, &params, &moments, now)?;
+        incident
+            .timeline
+            .retain(|entry| !brought.contains(&entry.id));
+        absorb(incident, gathered);
         Ok((moved, gaps(incident)))
-    })?;
+    })
+    .map_err(refuse)?;
+    if moved.words.is_empty() && moved.fields.is_empty() {
+        // Nothing is different, so nobody did anything.
+        return detailed(app, &incident);
+    }
+    let times: BTreeMap<&str, Value> = moved
+        .times
+        .iter()
+        .map(|(field, (from, to))| (*field, json!({"from": from, "to": to})))
+        .collect();
     app.audit(
         "incidents.update",
         incident.device_ids.first().map(String::as_str),
-        if moved.is_empty() {
-            format!("Edited incident `{}`", incident.title)
+        if moved.words.is_empty() {
+            format!(
+                "Edited incident `{}`: {}",
+                incident.title,
+                words_of(&moved.fields)
+            )
         } else {
             format!(
                 "Updated incident `{}`: {}",
                 incident.title,
-                moved.join("; ")
+                moved.words.join("; ")
             )
         },
         json!({
             "incident_id": incident.id,
+            "by": params.author,
             "state": incident.state,
             "severity": incident.severity,
-            "changed": moved,
+            "changed": moved.words,
+            "fields": moved.fields,
+            "times": times,
             "timeline_gaps": gaps,
         }),
     );
@@ -674,12 +1157,21 @@ pub struct AssignParams {
     pub to: String,
     #[serde(default)]
     pub author: String,
+    #[serde(default)]
+    pub seen_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveParams {
     pub id: String,
     pub root_cause: String,
+    /// When it was over. Without it, now.
+    #[serde(default)]
+    pub at: Option<i64>,
+    #[serde(default)]
+    pub mitigated_at: Option<i64>,
+    #[serde(default)]
+    pub seen_at: Option<i64>,
     #[serde(default)]
     pub follow_ups: Option<Vec<FollowUp>>,
     #[serde(default)]
@@ -694,11 +1186,18 @@ pub struct ReopenParams {
     pub why: String,
     #[serde(default)]
     pub author: String,
+    #[serde(default)]
+    pub seen_at: Option<i64>,
 }
 
 pub fn acknowledge(app: &App, params: IdParams) -> AppResult<Value> {
     let now = now_ms();
     let (incident, ()) = modify(app, &params.id, |incident| {
+        if !incident.state.is_open() {
+            return Err(AppError::conflict(
+                "this incident is resolved: there is nothing left to acknowledge",
+            ));
+        }
         if incident.acked_at.is_some() {
             return Err(AppError::conflict(format!(
                 "this incident was already acknowledged{}",
@@ -712,6 +1211,7 @@ pub fn acknowledge(app: &App, params: IdParams) -> AppResult<Value> {
             "" => String::new(),
             who => format!(" by {who}"),
         };
+        let before = fields(incident)?;
         incident.acked_at = Some(now);
         incident.acked_by = params.author.clone();
         if incident.assignee.trim().is_empty() && !params.author.trim().is_empty() {
@@ -729,7 +1229,9 @@ pub fn acknowledge(app: &App, params: IdParams) -> AppResult<Value> {
             &format!("Acknowledged{who}{note}"),
             &params.author,
             now,
+            now,
         ));
+        signed(incident, &before, &params.author)?;
         Ok(())
     })?;
     app.audit(
@@ -748,6 +1250,7 @@ pub async fn assign(app: &App, params: AssignParams) -> AppResult<Value> {
             id: params.id,
             assignee: Some(params.to),
             author: params.author,
+            seen_at: params.seen_at,
             ..UpdateParams::default()
         },
     )
@@ -767,7 +1270,10 @@ pub async fn resolve(app: &App, params: ResolveParams) -> AppResult<Value> {
             state: Some(State::Resolved),
             root_cause: Some(params.root_cause),
             follow_ups: params.follow_ups,
+            resolved_at: params.at,
+            mitigated_at: params.mitigated_at,
             author: params.author,
+            seen_at: params.seen_at,
             ..UpdateParams::default()
         },
     )
@@ -787,6 +1293,7 @@ pub async fn reopen(app: &App, params: ReopenParams) -> AppResult<Value> {
             state: Some(State::Open),
             note: Some(params.why),
             author: params.author,
+            seen_at: params.seen_at,
             ..UpdateParams::default()
         },
     )
@@ -866,9 +1373,10 @@ pub struct LinkParams {
     pub author: String,
 }
 
-/// Add the ids that are not linked yet; returns what was added, in words.
-fn apply_links(incident: &mut Incident, params: &LinkParams) -> Vec<String> {
-    let mut added: Vec<String> = Vec::new();
+/// Add the ids that are not linked yet; returns what was added, as `(kind,
+/// id)`.
+fn apply_links(incident: &mut Incident, params: &LinkParams) -> Vec<(&'static str, String)> {
+    let mut added = Vec::new();
     for (ids, into, what) in [
         (&params.alert_ids, &mut incident.alert_ids, "alert"),
         (&params.change_ids, &mut incident.change_ids, "change"),
@@ -877,7 +1385,7 @@ fn apply_links(incident: &mut Incident, params: &LinkParams) -> Vec<String> {
         for id in ids {
             if !into.contains(id) {
                 into.push(id.clone());
-                added.push(format!("{what} `{id}`"));
+                added.push((what, id.clone()));
             }
         }
     }
@@ -891,10 +1399,23 @@ pub async fn link(app: &App, params: LinkParams) -> AppResult<Value> {
     apply_links(&mut draft, &params);
     let gathered = gather(app, &draft).await;
     let (incident, (added, entries, gaps)) = modify(app, &params.id, |incident| {
+        let before = fields(incident)?;
         let added = apply_links(incident, &params);
-        let entries = incident.absorb(gathered);
+        signed(incident, &before, &params.author)?;
+        let entries = absorb(incident, gathered);
         Ok((added, entries, gaps(incident)))
     })?;
+    let devices = Devices::load(app)?;
+    let added: Vec<String> = added
+        .iter()
+        .map(|(what, id)| match *what {
+            "device" => devices.name(id),
+            what => match incident.titles.get(&format!("{what}:{id}")) {
+                Some(title) => format!("the {what} “{title}”"),
+                None => format!("the {what} `{id}`, which could not be read"),
+            },
+        })
+        .collect();
     if !added.is_empty() {
         app.audit(
             "incidents.link",
@@ -907,6 +1428,7 @@ pub async fn link(app: &App, params: LinkParams) -> AppResult<Value> {
             json!({
                 "incident_id": incident.id,
                 "linked": added,
+                "by": params.author,
                 "timeline_entries_added": entries,
                 "timeline_gaps": gaps,
             }),
@@ -921,7 +1443,7 @@ pub async fn link(app: &App, params: LinkParams) -> AppResult<Value> {
 /// Read every source again without linking anything new.
 pub async fn resync(app: &App, id: &str) -> AppResult<Value> {
     let gathered = gather(app, &load(app, id)?).await;
-    let (incident, added) = modify(app, id, |incident| Ok(incident.absorb(gathered)))?;
+    let (incident, added) = modify(app, id, |incident| Ok(absorb(incident, gathered)))?;
     let mut value = detailed(app, &incident)?;
     value["timeline_entries_added"] = json!(added);
     Ok(value)
@@ -959,6 +1481,22 @@ fn markdown() -> Format {
     Format::Markdown
 }
 
+/// A time with how it is known. One that an earlier version set does not say:
+/// that version did not keep it.
+fn time_fact(zone: &Zone, at: i64, set: &Option<TimeSet>, clock: &str) -> String {
+    let time = zone.datetime(at);
+    let Some(set) = set else {
+        return time;
+    };
+    let how = match (set.from, set.what.as_deref(), set.by.trim()) {
+        (TimeFrom::Record, Some(what), _) => format!("when {what}"),
+        (TimeFrom::Clock, _, _) => clock.to_string(),
+        (_, _, "") => "typed".to_string(),
+        (_, _, by) => format!("typed by {by}"),
+    };
+    format!("{time} ({how})")
+}
+
 /// The post-incident review document. `evidence` is the appendix: the items
 /// on the timeline, each with its content (see [`evidence::exhibits`]).
 pub fn review(
@@ -971,16 +1509,30 @@ pub fn review(
     let mut document = Document::new(format!("Incident review: {}", incident.title));
     document
         .fact("Incident", incident.id.clone())
-        .fact("Severity", incident.severity.as_str())
+        .fact("Severity", incident.severity.label())
         .fact("State", incident.state.as_str())
-        .fact("Started", zone.datetime(incident.started_at));
+        .fact(
+            "Started",
+            time_fact(
+                zone,
+                incident.started_at,
+                &incident.times.started,
+                "when it was opened",
+            ),
+        );
     if let Some(at) = incident.mitigated_at {
-        document.fact("Mitigated", zone.datetime(at));
+        document.fact(
+            "Mitigated",
+            time_fact(zone, at, &incident.times.mitigated, "when it was marked so"),
+        );
     }
     match incident.resolved_at {
         Some(at) => {
             document
-                .fact("Resolved", zone.datetime(at))
+                .fact(
+                    "Resolved",
+                    time_fact(zone, at, &incident.times.resolved, "when it was marked so"),
+                )
                 .fact("Duration", timefmt::duration(at - incident.started_at));
         }
         None => {
@@ -1061,11 +1613,18 @@ pub fn review(
     document.section(Section::table("Follow-ups", follow_ups));
 
     let mut links: Vec<String> = Vec::new();
-    for id in &incident.alert_ids {
-        links.push(format!("alert {id}"));
-    }
-    for id in &incident.change_ids {
-        links.push(format!("change {id}"));
+    for (kind, ids) in [
+        ("alert", &incident.alert_ids),
+        ("change", &incident.change_ids),
+    ] {
+        for id in ids {
+            links.push(match incident.titles.get(&format!("{kind}:{id}")) {
+                Some(title) => format!("{kind}: {title}"),
+                // Nobody knows its name any more, and the id still finds its
+                // traces in the audit trail.
+                None => format!("{kind} that could not be read ({id})"),
+            });
+        }
     }
     if !links.is_empty() {
         document.section(Section::list("Linked records", links));
@@ -1155,7 +1714,16 @@ pub fn register(builder: &mut AppBuilder) {
         |app: App, params: ListParams| async move { list(&app, &params) },
     );
     router.add("incidents.get", |app: App, params: IdParams| async move {
-        detailed(&app, &load(&app, &params.id)?)
+        get(&app, &params.id).await
+    });
+    router.add(
+        "incidents.propose",
+        |app: App, params: propose::ProposeParams| async move {
+            propose::propose(&app, params).await
+        },
+    );
+    router.add("incidents.times", |app: App, params: IdParams| async move {
+        times::of_incident(&app, &load(&app, &params.id)?).await
     });
     router.add(
         "incidents.create",
@@ -1234,10 +1802,11 @@ mod tests {
                 author: "mo".into(),
                 ..UpdateParams::default()
             },
+            &[],
             5_000,
         )
         .unwrap();
-        assert_eq!(moved, ["open → mitigated"]);
+        assert_eq!(moved.words, ["Mitigated"]);
         assert_eq!(incident.mitigated_at, Some(5_000));
         assert_eq!(incident.state, State::Mitigated);
         assert_eq!(incident.timeline.len(), 1);
@@ -1252,6 +1821,7 @@ mod tests {
                 state: Some(State::Resolved),
                 ..UpdateParams::default()
             },
+            &[],
             6_000,
         )
         .unwrap_err();
@@ -1271,6 +1841,7 @@ mod tests {
                 root_cause: Some("a cut fibre".into()),
                 ..UpdateParams::default()
             },
+            &[],
             7_000,
         )
         .unwrap();
@@ -1286,6 +1857,7 @@ mod tests {
                 note: Some("it is down again".into()),
                 ..UpdateParams::default()
             },
+            &[],
             9_000,
         )
         .unwrap();
@@ -1297,7 +1869,7 @@ mod tests {
                 .last()
                 .unwrap()
                 .text
-                .contains("resolved → open: it is down again")
+                .contains("Reopened: it is down again")
         );
     }
 
@@ -1314,10 +1886,15 @@ mod tests {
                 summary: Some("the whole of HQ".into()),
                 ..UpdateParams::default()
             },
+            &[],
             5_000,
         )
         .unwrap();
-        assert_eq!(moved.len(), 3, "the summary is prose, not a status change");
+        assert_eq!(
+            moved.words.len(),
+            3,
+            "the summary is prose, not a status change"
+        );
         assert_eq!(incident.timeline.len(), 3);
         assert_eq!(
             incident
@@ -1336,21 +1913,13 @@ mod tests {
                     title: Some("  ".into()),
                     ..UpdateParams::default()
                 },
+                &[],
                 6_000,
             )
             .unwrap_err()
             .code,
             "invalid"
         );
-    }
-
-    #[test]
-    fn severity_comes_from_the_alert_when_an_incident_is_opened_from_one() {
-        assert_eq!(severity_from_alert(AlertSeverity::Critical), Severity::Sev1);
-        assert_eq!(severity_from_alert(AlertSeverity::High), Severity::Sev2);
-        assert_eq!(severity_from_alert(AlertSeverity::Medium), Severity::Sev3);
-        assert_eq!(severity_from_alert(AlertSeverity::Low), Severity::Sev4);
-        assert_eq!(severity_from_alert(AlertSeverity::Info), Severity::Sev4);
     }
 
     #[test]
@@ -1398,7 +1967,7 @@ mod tests {
         let document = review(&incident, &Devices::empty(), Vec::new(), &zone, 9_000);
         let markdown = document.render(Format::Markdown);
         assert!(markdown.contains("# Incident review: Core switch down"));
-        assert!(markdown.contains("**Severity:** sev2"));
+        assert!(markdown.contains("**Severity:** Sev 2"));
         assert!(markdown.contains("**Duration:** 1 h 16 min"));
         assert!(
             markdown.contains(r"alerts.get — alert \`a1\`: started_at"),
@@ -1443,5 +2012,85 @@ mod tests {
             .find(|section| section.heading == "Summary")
             .unwrap();
         assert_eq!(summary.body, Body::Text(Vec::new()));
+    }
+
+    #[test]
+    fn taking_an_incident_is_one_line_that_says_who_had_it() {
+        let mut incident = incident();
+        let take = |incident: &mut Incident, who: &str, now| {
+            apply_update(
+                incident,
+                &UpdateParams {
+                    assignee: Some(who.into()),
+                    author: who.into(),
+                    ..UpdateParams::default()
+                },
+                &[],
+                now,
+            )
+            .unwrap()
+            .words
+        };
+        assert_eq!(take(&mut incident, "Hasan", 5_000), ["Taken by Hasan"]);
+        assert_eq!(
+            (incident.acked_at, incident.acked_by.as_str()),
+            (Some(5_000), "Hasan")
+        );
+        assert_eq!(
+            take(&mut incident, "Mehmet", 6_000),
+            ["Taken by Mehmet, from Hasan"]
+        );
+        assert_eq!(
+            incident.acked_at,
+            Some(5_000),
+            "it was acknowledged when somebody first looked"
+        );
+        assert!(take(&mut incident, "Mehmet", 7_000).is_empty());
+
+        // Given by somebody else: the one it was given to has not looked yet.
+        let mut given = Incident {
+            id: "i2".into(),
+            started_at: 1_000,
+            ..Incident::default()
+        };
+        let moved = apply_update(
+            &mut given,
+            &UpdateParams {
+                assignee: Some("Mehmet".into()),
+                author: "Hasan".into(),
+                ..UpdateParams::default()
+            },
+            &[],
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(moved.words, ["Given to Mehmet"]);
+        assert_eq!(given.acked_at, None);
+        assert_eq!(take(&mut given, "Mehmet", 6_000), ["Taken by Mehmet"]);
+        assert_eq!(given.acked_at, Some(6_000));
+    }
+
+    #[test]
+    fn the_review_says_where_each_time_came_from() {
+        let zone = Zone::resolve(Some(0)).unwrap();
+        let set = |from, by: &str, what: Option<&str>| {
+            Some(TimeSet {
+                from,
+                set_at: 9_000,
+                by: by.into(),
+                reference: None,
+                what: what.map(str::to_string),
+            })
+        };
+        let fact = |set| time_fact(&zone, 1_000, &set, "when it was opened");
+        assert!(fact(set(TimeFrom::Typed, "Hasan", None)).ends_with(" (typed by Hasan)"));
+        assert!(fact(set(TimeFrom::Typed, "", None)).ends_with(" (typed)"));
+        assert!(
+            fact(set(TimeFrom::Record, "Hasan", Some("B-AGG answered again")))
+                .ends_with(" (when B-AGG answered again)")
+        );
+        assert!(fact(set(TimeFrom::Clock, "Hasan", None)).ends_with(" (when it was opened)"));
+        // Stored by an earlier version: nothing is claimed.
+        assert_eq!(fact(None), zone.datetime(1_000));
     }
 }
