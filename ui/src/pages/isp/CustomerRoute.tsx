@@ -365,11 +365,16 @@ function Customer({ id }: { id: string }) {
                           <span className={styles.quiet}>{promised.note}</span>
                         )}
                       </>
-                    ) : (
+                    ) : arrears.data ? (
                       <Words>they named no day</Words>
+                    ) : arrears.isError ? (
+                      <Words>whether they named a day could not be read</Words>
+                    ) : (
+                      <Words>…</Words>
                     )}
                     <Button
                       size="sm"
+                      disabled={!arrears.data}
                       onClick={() => setPromising({ ...whose, promise: promised })}
                     >
                       {promised ? 'Change the day…' : 'Write down a day…'}
@@ -556,8 +561,8 @@ function Customer({ id }: { id: string }) {
               </table>
             )}
             <p className={styles.quiet}>
-              An installation, a visit, a router. It goes on the next bill that is drafted for
-              them, and on that one only.
+              An installation, a visit, a router. It goes on the next bill for their plans, and on
+              that one only. “Draft an invoice” makes a bill for it alone.
             </p>
           </div>
         </Panel>

@@ -676,6 +676,20 @@ pub fn customers_to_bill(db: &impl Sql, from: i64, to: i64) -> AppResult<Vec<Cus
     })
 }
 
+/// Everybody a single charge was ever agreed with for their next bill, by name.
+/// Whether it waits still is asked of their bills
+/// ([`crate::model::Customer::to_charge`]).
+pub fn customers_with_charges(db: &impl Sql) -> AppResult<Vec<Customer>> {
+    db.with(|conn| {
+        let mut statement = conn.prepare(
+            "SELECT body FROM isp_customer
+              WHERE json_array_length(body, '$.next_bill') > 0
+              ORDER BY name COLLATE NOCASE, id",
+        )?;
+        statement.query_map([], |row| body_of(row, 0))?.collect()
+    })
+}
+
 /// How many customers there are in each state and currency.
 pub fn customer_counts(db: &impl Sql) -> AppResult<Vec<(String, String, u64)>> {
     db.with(|conn| {

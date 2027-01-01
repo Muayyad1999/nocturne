@@ -20,7 +20,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { AmountField } from './AmountField';
 import { named } from './bidi';
-import { dayStart, dayText } from './calendar';
+import { dayStart, dayText, notYet } from './calendar';
 import {
   useCalendar,
   useCurrencies,
@@ -43,16 +43,18 @@ function useDay() {
   const calendar = useCalendar();
   const [text, setText] = useState('');
   const at = dayStart(text, calendar);
-  const unread = text.trim() !== '' && at === null;
+  const problem =
+    text.trim() !== '' && at === null ? 'That is not a date.' : notYet(at, Date.now());
   const today = calendar === null ? '' : dayText(Date.now(), calendar);
   return {
     at,
-    unread,
+    /** What was typed is no day this can have happened on. */
+    unread: problem !== undefined,
     today,
     field: (label: string) => (
       <Field
         label={label}
-        error={unread ? 'That is not a date.' : undefined}
+        error={problem}
         hint={today === '' ? 'Empty is now.' : `Empty is now: today is ${today}.`}
       >
         <Input type="date" value={text} onChange={(event) => setText(event.target.value)} />

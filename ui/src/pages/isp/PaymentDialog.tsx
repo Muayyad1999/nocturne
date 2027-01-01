@@ -40,7 +40,7 @@ import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
 import { named } from './bidi';
 import { BillSplit } from './BillSplit';
-import { dayStart, dayText, offsetName } from './calendar';
+import { dayStart, dayText, notYet, offsetName } from './calendar';
 import { sentences } from './closing';
 import {
   useCalendar,
@@ -184,12 +184,14 @@ function Payment({
   // was typed and cannot be read is not "now".
   const paidAt = dayStart(at, calendar);
   const dateUnread = at.trim() !== '' && paidAt === null;
+  const toCome = notYet(paidAt, Date.now());
   const ready =
     worked !== null &&
     !preview.isFetching &&
     worked.payment.amount.minor > 0 &&
     method.trim() !== '' &&
-    !dateUnread;
+    !dateUnread &&
+    toCome === undefined;
 
   const submit = (dateConfirmed = false) => {
     if (customer === null || worked === null) return;
@@ -392,7 +394,7 @@ function Payment({
                     ? calendar === null
                       ? 'The business’s calendar is not known, so a date cannot be read. Leave it empty for now.'
                       : 'That is not a date.'
-                    : undefined
+                    : toCome
                 }
                 hint={
                   calendar === null

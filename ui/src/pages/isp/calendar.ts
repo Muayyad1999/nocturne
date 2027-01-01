@@ -221,6 +221,11 @@ export function longDay(at: number, offset: number): string {
     : EMPTY;
 }
 
+/** What is wrong with a day money changed hands on, when it is still to come. */
+export function notYet(at: number | null, now: number): string | undefined {
+  return at !== null && at > now ? 'That day is still to come.' : undefined;
+}
+
 /** The day of the week of a `YYYY-MM-DD`: `Thursday`. Empty for what is no date. */
 export function weekday(day: string): string {
   const start = dayStart(day, 0);

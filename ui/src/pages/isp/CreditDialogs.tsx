@@ -30,7 +30,7 @@ import { Textarea } from '@/design/Textarea';
 import { toast } from '@/design/Toast';
 import { formatCount } from '@/lib/format';
 import { AmountField } from './AmountField';
-import { dayStart, dayText, offsetName } from './calendar';
+import { dayStart, dayText, notYet, offsetName } from './calendar';
 import { sentences } from './closing';
 import {
   allocationChoices,
@@ -137,12 +137,14 @@ export function CreditDialog({
     parsed?.ok === true ? creditRefusal(parsed.amount.minor, chosenInvoice, formatMoney) : null;
   const typedDate = at.trim() !== '';
   const agreedAt = dayStart(at, calendar);
+  const toCome = notYet(agreedAt, Date.now());
   const ready =
     customer !== null &&
     parsed?.ok === true &&
     refusal === null &&
     reason.trim() !== '' &&
-    (!typedDate || agreedAt !== null);
+    (!typedDate || agreedAt !== null) &&
+    toCome === undefined;
 
   // Only invoices that can still take a note, so the list cannot offer a refusal.
   const creditable = (theirInvoices.data ?? []).filter(
@@ -305,7 +307,7 @@ export function CreditDialog({
                 ? calendar === null
                   ? 'The business’s calendar is not known, so a date cannot be read. Leave it empty for now.'
                   : 'That is not a date.'
-                : undefined
+                : toCome
             }
             hint={
               calendar === null

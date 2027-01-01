@@ -82,6 +82,26 @@ export const holdsOnAccount = (row: Pick<CustomerArrears, 'on_account'>): boolea
 const figures = (totals: Totals): string => totals.map(figure).join('; ');
 const figure = (money: Money): string => `${money.text} ${money.currency}`;
 
+/**
+ * A telephone number in a cell of a file. A spreadsheet takes `07701234567` for
+ * a figure and drops the nought, and works `+964-770-123` out. Set apart by
+ * blanks it is words to all of them, and is dialled and searched for as before.
+ * What has letters in it is a remark and stays as it is.
+ */
+export function phoneCell(phone: string): string {
+  const typed = phone.trim();
+  if (!/^\+?[\d\s()./-]*\d[\d\s()./-]*$/.test(typed)) return phone;
+  const plus = typed.startsWith('+') ? '+' : '';
+  const digits = typed.replace('+', '');
+  return (
+    plus +
+    (/^\d+$/.test(digits)
+      ? // From the end, 4 and then threes: 0770 123 4567, +964 770 123 4567.
+        digits.replaceAll(/(\d\d)(?=(?:\d{3})*\d{4}$)/g, '$1 ')
+      : digits.replaceAll(/[\s()./-]+/g, ' ').trim())
+  );
+}
+
 /** The list on screen as a file, in its order and with its columns. */
 export function workCsv(rows: readonly CustomerArrears[]): string {
   return csvText(
@@ -106,7 +126,7 @@ export function workCsv(rows: readonly CustomerArrears[]): string {
       row.customer_name,
       row.code,
       STATE_WORDS[row.state].label,
-      row.phone,
+      phoneCell(row.phone),
       row.address,
       row.tower,
       row.outstanding.currency,

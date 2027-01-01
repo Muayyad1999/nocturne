@@ -29,6 +29,7 @@ import type {
   PlanStanding,
   Standing,
 } from '@/api/types/isp';
+import { plural } from '@/lib/format';
 import { stretchText } from './billing-rows';
 import { dayStart, monthDays, monthLabel, nextMonth, previousMonth } from './calendar';
 import { PERIOD_NOUNS } from './records';
@@ -86,8 +87,11 @@ function ownPeriod(plan: PlanStanding, today: string): DraftChoice | null {
  *
  * Nothing here is refused in advance: whether a period is on a bill already
  * is the engine's to say, with the bill's number, when it is asked.
+ *
+ * `waiting` is how many single charges wait for their next bill. A draft that
+ * names nothing takes them, so it is not called empty while there are any.
  */
-export function draftChoices(billing: Standing): DraftChoice[] {
+export function draftChoices(billing: Standing, waiting = 0): DraftChoice[] {
   const { today, plans, unbilled } = billing;
   const month = monthOfDay(today);
   const last = previousMonth(month);
@@ -171,12 +175,19 @@ export function draftChoices(billing: Standing): DraftChoice[] {
       description: 'An installation, a router, a visit.',
       period: null,
     },
-    {
-      value: EMPTY_DRAFT,
-      label: 'An empty draft',
-      description: 'Its lines are added by hand, on the invoice.',
-      period: null,
-    },
+    waiting > 0
+      ? {
+          value: EMPTY_DRAFT,
+          label: 'What waits for their next bill',
+          description: `${plural(waiting, 'single charge')} and no plan. More lines are added by hand, on the invoice.`,
+          period: null,
+        }
+      : {
+          value: EMPTY_DRAFT,
+          label: 'An empty draft',
+          description: 'Its lines are added by hand, on the invoice.',
+          period: null,
+        },
   );
   return choices;
 }

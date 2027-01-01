@@ -267,6 +267,50 @@ struct Considered {
     open_plan: Option<String>,
 }
 
+/// How many names a sentence holds before it counts the rest.
+const NAMED: usize = 10;
+
+/// Whose single charges no bill of this run takes, in a sentence, or nothing.
+///
+/// A charge waits for a bill, and somebody who pays by the year, whose plan has
+/// ended or who is cut off may not get one for months. Their own page shows
+/// that it waits, and nobody opens the page of a customer there is nothing to
+/// do for: so the person who bills the month is told.
+fn charges_left_waiting(
+    app: &App,
+    by_name: bool,
+    considered: &[Considered],
+    billed: &[RunRow],
+) -> AppResult<Option<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for customer in db::customers_with_charges(app.store())? {
+        let asked_about = !by_name || considered.iter().any(|one| one.customer.id == customer.id);
+        if asked_about
+            && billed.iter().all(|row| row.customer_id != customer.id)
+            && !customer
+                .to_charge(&db::bills_of(app.store(), &customer.id)?)
+                .is_empty()
+        {
+            names.push(customer.name);
+        }
+    }
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let more = names.len().saturating_sub(NAMED);
+    let whose = names[..names.len() - more].join(", ");
+    Ok(Some(format!(
+        "{} with a single charge that waits for a next bill, and this run makes none for them: \
+         {whose}{}. Draft an invoice from their page, for what waits for their next bill",
+        counted(names.len(), "customer"),
+        if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        }
+    )))
+}
+
 /// Everybody a run may not pass over: every active account, and whoever else
 /// had a plan on a day of the period.
 fn everybody(app: &App, calendar: &Calendar, window: Window) -> AppResult<Vec<Considered>> {
@@ -403,6 +447,7 @@ pub fn run(app: &App, settings: &Settings, params: &RunParams) -> AppResult<RunR
                 "issue": params.issue,
                 "named": params.customer_ids,
                 "suspended_ticked": params.suspended_ids,
+                "date_confirmed": params.date_confirmed,
             }),
         );
     }
@@ -523,6 +568,7 @@ pub fn run(app: &App, settings: &Settings, params: &RunParams) -> AppResult<RunR
             }
         }
     }
+    warnings.extend(charges_left_waiting(app, by_name, &customers, &rows)?);
     let left_as_drafts = rows.iter().filter(|row| row.not_issued.is_some()).count();
     if left_as_drafts > 0 {
         warnings.push(format!(
@@ -712,6 +758,7 @@ pub fn issue_drafts(app: &App, settings: &Settings, order: &IssueOrder) -> AppRe
             json!({
                 "run": run,
                 "invoices": asked.iter().map(|invoice| &invoice.id).collect::<Vec<_>>(),
+                "date_confirmed": order.date_confirmed,
             }),
         );
     }

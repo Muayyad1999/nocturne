@@ -1265,6 +1265,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "customer": invoice.customer_id,
                     "total": invoice.total,
                     "due_at": invoice.due_at,
+                    "date_confirmed": params.date_confirmed,
                 }),
             );
             app.publish(
@@ -1569,6 +1570,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "amount": deposit.amount,
                     "by": deposit.ended_by,
                     "note": deposit.ended_note,
+                    "date_confirmed": params.date_confirmed,
                 }),
             );
             deposit_changed(&app, "given_back", &deposit);
@@ -1596,6 +1598,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "amount": kept.deposit.amount,
                     "payment": kept.payment.id,
                     "reason": kept.deposit.ended_note,
+                    "date_confirmed": params.date_confirmed,
                 }),
             );
             deposit_changed(&app, "kept", &kept.deposit);
@@ -1672,6 +1675,7 @@ pub fn init(builder: &mut AppBuilder) {
         "isp.credit.issue",
         |app: App, params: billing::CreditInput| async move {
             let settings = config(&app)?;
+            let date_confirmed = params.date_confirmed;
             let issued = billing::issue_credit(&app, &settings, &Calendar::of(&settings)?, params)?;
             let credit = &issued.credit;
             app.audit(
@@ -1691,6 +1695,7 @@ pub fn init(builder: &mut AppBuilder) {
                     "invoice": credit.invoice_id,
                     "amount": credit.amount,
                     "reason": credit.reason,
+                    "date_confirmed": date_confirmed,
                 }),
             );
             credit_changed(&app, "issued", credit);

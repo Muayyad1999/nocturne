@@ -77,8 +77,10 @@ export function Payments() {
   const [takingBack, setTakingBack] = useState<Payment | null>(null);
   const [openInvoice, setOpenInvoice] = useState<string | null>(null);
 
-  // The window's ends stand still while the page is open: today is today.
-  const [now] = useState(() => Date.now());
+  // Read each time and not once: this page stays open overnight, and "Today"
+  // in the morning is not yesterday's drawer. The window is made of whole days,
+  // so the list is asked for again when the day changes and not before.
+  const now = Date.now();
   const found = daysWindow(days, now, calendar);
   const since = found.ok ? found.window.since : undefined;
   const until = found.ok ? found.window.until : undefined;

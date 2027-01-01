@@ -77,6 +77,7 @@ pub fn take(
             ));
         }
         clock::believed(conn, calendar, input.at, now, input.date_confirmed)?;
+        clock::has_come(calendar, at, now, "a deposit")?;
         let deposit = Deposit {
             id: util::new_id(),
             number: db::next_deposit_number(
@@ -156,6 +157,7 @@ pub fn give_back(app: &App, calendar: &Calendar, input: &GiveBackInput) -> AppRe
         // Before the day is compared with the deposit's: a clock that is
         // years off is the better answer to why one is before the other.
         clock::believed(conn, calendar, input.at, now, input.date_confirmed)?;
+        clock::has_come(calendar, at, now, "giving back a deposit")?;
         not_before(&deposit, calendar, at)?;
         let given_back = Deposit {
             state: DepositState::GivenBack,
@@ -200,6 +202,7 @@ pub fn keep(app: &App, calendar: &Calendar, input: &KeepInput) -> AppResult<Kept
             ));
         }
         clock::believed(conn, calendar, input.at, now, input.date_confirmed)?;
+        clock::has_come(calendar, at, now, "keeping a deposit")?;
         not_before(&deposit, calendar, at)?;
         // The same paper: nobody hands the customer a second receipt for
         // money that was taken once.

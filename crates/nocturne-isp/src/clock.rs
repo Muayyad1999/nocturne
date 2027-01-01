@@ -20,6 +20,25 @@ use serde_json::json;
 use crate::calendar::Calendar;
 use crate::db;
 
+/// A day that is still to come is no day for money that changed hands or for a
+/// note that was written: the number on the paper is counted in its year, so a
+/// slip of the keyboard would begin the year 2062. Today is any moment of
+/// today, which a screen that sends noon relies on.
+///
+/// The clock is named because it can be the one that is wrong: on a computer
+/// that stands in 2019 every true day is one to come.
+pub fn has_come(calendar: &Calendar, at: i64, now: i64, what: &str) -> AppResult<()> {
+    if calendar.day(at) <= calendar.day(now) {
+        return Ok(());
+    }
+    Err(AppError::invalid(format!(
+        "{what} cannot be dated {}: by this computer's clock today is {}. Put the date right, or \
+         the clock if it is the one that is wrong",
+        calendar.date_text(at),
+        calendar.date_text(now)
+    )))
+}
+
 /// How far the clock may be from the last entry before somebody is asked:
 /// more than 31 days, either way. Days of the calendar, which is what the
 /// question shows: the hour of either entry has no part in it.

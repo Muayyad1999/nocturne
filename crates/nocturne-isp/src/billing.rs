@@ -1534,6 +1534,7 @@ pub fn issue_credit(
         };
 
         clock::believed(conn, calendar, input.at, now, input.date_confirmed)?;
+        clock::has_come(calendar, at, now, "a credit note")?;
         // The business's year, as an invoice's number is: a note agreed in
         // the first hours of 1 January is this year's.
         let year = calendar.year(at)?;

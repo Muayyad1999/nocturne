@@ -558,6 +558,7 @@ pub fn record(
             None if input.dry_run => pays_all.unwrap_or_else(|| Money::zero(currency)),
             None => return Err(AppError::invalid("say how much was received")),
         };
+        clock::has_come(calendar, at, now, "a payment")?;
         if !input.dry_run && input.method.trim().is_empty() {
             return Err(AppError::invalid(
                 "say how the money came in (cash, bank transfer, a wallet): a payment with no \
@@ -1149,7 +1150,10 @@ fn add_taken(
     amount: Money,
     payments: u64,
 ) -> AppResult<()> {
-    let taken = to.entry(name.to_lowercase()).or_insert_with(|| Taken {
+    // The same names are one name here as in the filter and in SQLite: letters
+    // of A to Z without regard to capitals. A rule of its own would list "É"
+    // and "é" as one and then find the payments of only one of them.
+    let taken = to.entry(name.to_ascii_lowercase()).or_insert_with(|| Taken {
         name: name.to_string(),
         received: Totals::new(),
         payments: 0,

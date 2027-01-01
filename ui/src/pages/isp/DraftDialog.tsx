@@ -111,7 +111,11 @@ function Draft({
 
   const customer = detail.data?.customer;
   const billing = detail.data?.billing;
-  const choices = useMemo(() => (billing ? draftChoices(billing) : []), [billing]);
+  const waiting = detail.data?.next_bill.length ?? 0;
+  const choices = useMemo(
+    () => (billing ? draftChoices(billing, waiting) : []),
+    [billing, waiting],
+  );
   const choice =
     picked ?? (billing ? (start ? choiceFor(start, billing) : firstChoice(billing)) : '');
 
