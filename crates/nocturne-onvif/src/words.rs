@@ -17,6 +17,7 @@ use crate::device::{self, main_interface};
 use crate::fault::Fault;
 use crate::media;
 use crate::op::Op;
+use crate::ptz;
 use crate::secrets::Secrets;
 use crate::setup::{self, Found};
 use crate::xml::Element;
@@ -125,6 +126,10 @@ fn said(op: Op, answer: &Answer) -> Value {
         | Op::GetReplayUri => address(media::address(answer)),
         Op::CreateOSD | Op::CreateOSD2 => json!({ "token": answer.said("OSDToken") }),
         Op::CreateMask => json!({ "token": answer.said("Token") }),
+        Op::GetPresets => value(ptz::presets(answer)),
+        Op::GetPtzStatus => value(ptz::pointing(answer)),
+        Op::SetPreset => json!({ "number": answer.said("PresetToken") }),
+        Op::GetFocusStatus => value(ptz::focus_at(answer)),
         Op::GetImagingSettings => setup::picture(answer.child("ImagingSettings").unwrap_or(answer)),
         _ if answer.is_bare() => json!({}),
         _ => plain(answer),

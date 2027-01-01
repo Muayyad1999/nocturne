@@ -83,6 +83,9 @@ pub enum Failure {
     Unasked(#[from] Unasked),
     #[error("this device has no {} service", .0.title())]
     NoService(Service),
+    /// It has the service, and nothing behind it that could be asked.
+    #[error("{0}")]
+    Absent(String),
     /// The device wants a login, and none is known.
     #[error("the device asks for a login, and none may be used")]
     NoLogin,
@@ -146,7 +149,7 @@ impl Failure {
             | Failure::Stopped { .. }
             | Failure::Elsewhere(_)
             | Failure::Moved(_) => Word::NotAsked,
-            Failure::NoService(_) => Word::NotSupported,
+            Failure::NoService(_) | Failure::Absent(_) => Word::NotSupported,
             Failure::NoLogin | Failure::OnlyBasic => Word::NeedsLogin,
             Failure::Login { .. } | Failure::NotAllowed { .. } | Failure::ClockMoved { .. } => {
                 Word::Refused

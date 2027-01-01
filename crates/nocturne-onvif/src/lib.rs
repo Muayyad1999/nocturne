@@ -14,6 +14,7 @@ pub mod http;
 mod media;
 mod ns;
 mod op;
+mod ptz;
 mod secrets;
 mod session;
 mod setup;
@@ -37,6 +38,7 @@ pub use media::{
     CodecLimits, Encoder, EncoderLimits, Lens, Profile, Span, Streams, Which, streams,
 };
 pub use op::{Class, Op, Purpose, Service};
+pub use ptz::{Dome, FocusAt, FocusMotor, Place, Pointing, Preset, Push, Run, Speed};
 pub use secrets::Secrets;
 pub use session::Device;
 pub use setup::{Fields, Found, Off, Proof, Sheet, Step, Target, WAYS, Way};

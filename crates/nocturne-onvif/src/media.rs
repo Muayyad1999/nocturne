@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::address::Address;
 use crate::answer::Answer;
-use crate::ask::{Args, Unasked};
+use crate::ask::{Args, Request, Unasked, question};
 use crate::call::Reached;
 use crate::clock::truth;
 use crate::failure::{Failure, Word};
@@ -491,6 +491,18 @@ impl Device {
     /// Where a still is fetched. It is asked for with the same login.
     pub async fn still_address(&self, profile: &Profile) -> Result<Address, Failure> {
         self.address_of(Op::GetSnapshotUri2, profile).await
+    }
+
+    /// Asks for a whole picture now, on every stream of a profile, so that
+    /// whoever begins to watch does not wait for the next one.
+    pub fn key_picture(&self, profile: &str) -> Result<Request, Failure> {
+        let op = if self.has(Service::Media2) {
+            Op::SetSynchronizationPoint2
+        } else {
+            Op::SetSynchronizationPoint
+        };
+        let args = Args::none().with("profile", profile);
+        Ok(question(op, &args, Purpose::Use, None)?)
     }
 
     async fn address_of(&self, op: Op, profile: &Profile) -> Result<Address, Failure> {
