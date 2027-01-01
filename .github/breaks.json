@@ -1,0 +1,135 @@
+[
+ {
+  "name": "a damaged copy stays damaged although the device has the same text",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "    if !new\n        && let Err(err) = app.store().config_get(id)",
+  "new": "    if new\n        && let Err(err) = app.store().config_get(id)",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "a damaged text a change left fails the backup of the startup configuration",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "compared with what was saved\");\n                continue;",
+  "new": "compared with what was saved\");\n                return Err(err);",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "another mask on the same network passes for the device's own",
+  "file": "crates/nocturne-config/src/own.rs",
+  "old": "format!(\"{:x}/{length}\", network(address, length))",
+  "new": "format!(\"{:x}\", network(address, length))",
+  "test": "cargo test -p nocturne-config --lib own::"
+ },
+ {
+  "name": "a first backup is said to be a change",
+  "file": "crates/nocturne-config/src/coverage.rs",
+  "old": ".filter(|_| running_versions > 1)",
+  "new": ".filter(|_| running_versions > 0)",
+  "test": "cargo test -p nocturne-config --test reading"
+ },
+ {
+  "name": "unsaved with two versions named beside it is answered all the same",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "(Some(device), None, None, None) => compare_unsaved",
+  "new": "(Some(device), _, _, _) => compare_unsaved",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "saved by a change is forgotten with the record of that change",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "                db::record_save(app.store(), version.id, &id, Some(true))?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "what is saved and what runs change sides",
+  "file": "crates/nocturne-config/src/diff.rs",
+  "old": "let (startup, running) = (side(pair.startup), side(pair.running));",
+  "new": "let (running, startup) = (side(pair.startup), side(pair.running));",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "a deletion is not announced",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "    if !by_device.is_empty() {\n        let device_ids",
+  "new": "    if by_device.len() > 99 {\n        let device_ids",
+  "test": "cargo test -p nocturne-config --test versions"
+ },
+ {
+  "name": "a pinned version is pinned and nobody is told",
+  "file": "crates/nocturne-config/src/versions.rs",
+  "old": "    announce_pin(app, &version, true);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-config"
+ },
+ {
+  "name": "lines of the device chosen before stand under the new one's name",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "  return sides(last) === sides(next);",
+  "new": "  return sides(last) !== '';",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "secrets stay on screen after they were to be hidden",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "if (last === undefined || (revealed(last) && !revealed(next))) return false;",
+  "new": "if (last === undefined) return false;",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ },
+ {
+  "name": "a count is promised for a text nobody can read",
+  "file": "ui/src/pages/config/VersionList.tsx",
+  "old": "    if (version.bytes === undefined) return",
+  "new": "    if (version.bytes === null) return",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/VersionList.test.tsx"
+ },
+ {
+  "name": "another tab is opened with the version still in its address",
+  "file": "ui/src/pages/config/index.tsx",
+  "old": "if (next !== 'history') for",
+  "new": "if (next === 'history') for",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/index.test.tsx"
+ },
+ {
+  "name": "the newest version can be chosen for deletion",
+  "file": "ui/src/pages/config/VersionPane.tsx",
+  "old": ": newest ? 'it is the newest' : null",
+  "new": ": null",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/"
+ },
+ {
+  "name": "two ticked devices open a comparison without the second",
+  "file": "ui/src/pages/config/Backups.tsx",
+  "old": "onCompare(chosen[0]!.device_id, chosen[1]!.device_id)",
+  "new": "onCompare(chosen[0]!.device_id)",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/"
+ },
+ {
+  "name": "what a version was before a change is said to be what the change made",
+  "file": "ui/src/pages/config/wording.ts",
+  "old": "change.role !== 'before'",
+  "new": "change.role !== 'saved'",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/"
+ },
+ {
+  "name": "a comparison in the address loses the version it is against",
+  "file": "ui/src/pages/config/place.ts",
+  "old": "  if (at.against !== null) params.set('against', String(at.against));\n",
+  "new": "",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/"
+ },
+ {
+  "name": "a device whose unsaved lines are clicked opens on its newest version",
+  "file": "ui/src/pages/config/Backups.tsx",
+  "old": "report={unsaved} onOpen={onUnsaved}",
+  "new": "report={unsaved} onOpen={onOpen}",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/"
+ },
+ {
+  "name": "setting the intended configuration reads secrets in view again",
+  "file": "ui/src/pages/config/data.ts",
+  "old": "const INTENDED = ['config.intended.get', 'config.drift'];",
+  "new": "const INTENDED = ['config.'];",
+  "test": "pnpm --dir ui exec vitest run src/pages/config/data.test.tsx"
+ }
+]
