@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@/api/types/topology';
-import { classify, matches, pathReference } from './search';
+import { classify, matches, pathBetween, pathReference } from './search';
 
 function node(name: string, extra: Partial<Node> = {}): Node {
   return {
@@ -63,6 +63,16 @@ describe('finding a node by name', () => {
     expect(matches(nodes, '10.0.0.11')[0]?.name).toBe('AS1');
   });
 
+  it('finds the real one of two with the same name, wherever it is in the list', () => {
+    const real = node('AP-LOBBY', { id: 'u:ap-lobby' });
+    const lab = node('AP-LOBBY', {
+      id: 'u:ap-lobby@campus',
+      network: { lab_id: 'campus', name: 'Campus' },
+    });
+    expect(matches([lab, real], 'ap-lobby')[0]?.id).toBe('u:ap-lobby');
+    expect(matches([real, lab], 'ap-lobby')[0]?.id).toBe('u:ap-lobby');
+  });
+
   it('finds nothing rather than the first thing when nothing matches', () => {
     expect(matches(nodes, 'nothing-like-this')).toEqual([]);
     expect(matches(nodes, '')).toEqual([]);
@@ -74,7 +84,29 @@ describe('what a node is called when asking for a path', () => {
     expect(pathReference(node('AS1', { device_id: 'abc123' }))).toBe('abc123');
   });
 
-  it('falls back to the name for a node that is not a device', () => {
+  it('uses the address of what is not a device, whose name the engine cannot know', () => {
+    const phone = node('PHONE-7', { id: 'u:phone-7', unmanaged: true, address: '10.0.0.77' });
+    expect(pathReference(phone)).toBe('10.0.0.77');
+  });
+
+  it('falls back to the name for a node that has neither', () => {
     expect(pathReference(node('ISP uplink'))).toBe('ISP uplink');
+  });
+
+  it('says which lab two hosts were picked in, because their addresses do not', () => {
+    const network = { lab_id: 'campus', name: 'Campus' };
+    const [from, to] = [
+      node('10.10.30.100', { address: '10.10.30.100', network }),
+      node('10.10.20.10', { address: '10.10.20.10', network }),
+    ];
+    expect(pathBetween(from, to)).toEqual({
+      from: '10.10.30.100',
+      to: '10.10.20.10',
+      lab_id: 'campus',
+    });
+    expect(pathBetween(node('A', { device_id: 'a' }), node('B', { device_id: 'b' }))).toEqual({
+      from: 'a',
+      to: 'b',
+    });
   });
 });
