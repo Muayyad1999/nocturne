@@ -572,13 +572,15 @@ async fn a_channel_that_never_heard_of_an_outage_does_not_hear_of_its_end() {
     );
 }
 
-/// Somebody switches the channel off before the vault is opened. Nothing is
-/// sent to it, and nothing promised; on again, it hears what is still true.
+/// Somebody opens the vault and switches the channel off before its turn has
+/// come. Nothing is sent to it, and nothing promised; on again, it hears what
+/// is still true.
 #[tokio::test]
-async fn a_channel_switched_off_behind_the_lock_is_sent_nothing_until_it_is_on_again() {
+async fn a_channel_switched_off_with_a_notice_waiting_is_sent_nothing_until_it_is_on_again() {
     let (harness, _clock, listener) = harness_with_a_channel().await;
     lock(&harness).await;
     raise(&harness, "outage").await;
+    open(&harness).await;
     let id = the_channel(&harness).await["id"].clone();
     let switch = async |on: bool| {
         harness
@@ -592,8 +594,6 @@ async fn a_channel_switched_off_behind_the_lock_is_sent_nothing_until_it_is_on_a
     assert_eq!(the_channel(&harness).await["held"], json!(1));
     switch(false).await;
     assert_eq!(the_channel(&harness).await["held"], json!(0));
-
-    open(&harness).await;
     held::release(&harness.app).expect("what waits is read");
     assert!(listener.events_after_a_pause().await.is_empty());
 
