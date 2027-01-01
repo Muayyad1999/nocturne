@@ -579,6 +579,10 @@ pub struct RadioPeer {
     /// The radio interface the peer is registered on.
     #[serde(deserialize_with = "lenient::interface")]
     pub interface: String,
+    /// The radio stack the row was read from; the collector writes it. With it
+    /// a row says whether anybody has checked the read it came from.
+    #[serde(default, deserialize_with = "lenient::opt_string")]
+    pub stack: Option<String>,
     #[serde(deserialize_with = "lenient::peer_mac")]
     pub peer_mac: String,
     #[serde(default, deserialize_with = "lenient::opt_string")]

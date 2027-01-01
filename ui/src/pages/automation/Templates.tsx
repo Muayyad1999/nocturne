@@ -17,7 +17,7 @@
  */
 
 import { Copy, FileCode, Pencil, Play, Save, Trash, Wand } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from 'react';
 import { useRpc, useRpcMutation } from '@/api/hooks';
 import type {
   Applied,
@@ -81,7 +81,41 @@ export function TemplatesTab({ creating, onCreatingChange, onOpenRun, onOpenChan
     invalidates: ['templates.'],
   });
 
-  const open = (templates.data ?? []).find((entry) => entry.id === openId);
+  // What `templates.save` answered, until the list has it: without it the
+  // editor would give way to the table for as long as the list takes.
+  const [saved, setSaved] = useState<Template | null>(null);
+  const listed = (templates.data ?? []).find((entry) => entry.id === openId);
+  const open = listed ?? (saved?.id === openId ? saved : undefined);
+  useEffect(() => {
+    if (listed !== undefined) setSaved(null);
+  }, [listed]);
+
+  /** One number per opening of the editor. Not the template's id: a new one
+   *  gets its id at the first save, and the editor has to outlive that, with
+   *  the values, the chosen devices and the keyboard where they were. */
+  const [opening, setOpening] = useState(0);
+  const unsaved = useRef(false);
+  const show = (id: string | null) => {
+    setOpenId(id);
+    setOpening((count) => count + 1);
+  };
+
+  // *New template*, in the toolbar or from the palette, while one is open.
+  const startEmpty = useEffectEvent(async () => {
+    const ok =
+      !unsaved.current ||
+      (await confirm({
+        title: open === undefined ? 'Leave this template?' : `Leave “${open.name}” without saving?`,
+        description: 'What was changed in it since it was last saved is lost.',
+        confirmLabel: 'Leave it',
+        tone: 'danger',
+      }));
+    if (ok) show(null);
+    else onCreatingChange(false);
+  });
+  useEffect(() => {
+    if (creating && openId !== null) void startEmpty();
+  }, [creating, openId]);
 
   const columns: TableColumn<Template>[] = [
     {
@@ -158,10 +192,16 @@ export function TemplatesTab({ creating, onCreatingChange, onOpenRun, onOpenChan
   if (creating || open !== undefined) {
     return (
       <TemplateEditor
-        key={open?.id ?? 'new'}
+        key={opening}
         template={open}
+        unsaved={unsaved}
+        onSaved={(template) => {
+          setSaved(template);
+          setOpenId(template.id);
+          onCreatingChange(false);
+        }}
         onClose={() => {
-          setOpenId(null);
+          show(null);
           onCreatingChange(false);
         }}
         onOpenRun={onOpenRun}
@@ -178,16 +218,16 @@ export function TemplatesTab({ creating, onCreatingChange, onOpenRun, onOpenChan
       rows={templates.data ?? []}
       rowKey={(template) => template.id}
       loading={templates.isLoading}
-      onRowActivate={(template) => setOpenId(template.id)}
+      onRowActivate={(template) => show(template.id)}
       rowActions={(template) => [
-        { label: template.builtin ? 'Open (read-only)' : 'Edit…', icon: Pencil, onSelect: () => setOpenId(template.id) },
+        { label: template.builtin ? 'Open (read-only)' : 'Edit…', icon: Pencil, onSelect: () => show(template.id) },
         {
           label: 'Duplicate',
           icon: Copy,
           onSelect: () =>
             duplicate.mutate(
               { id: template.id },
-              { onSuccess: (copy) => setOpenId(copy.id) },
+              { onSuccess: (copy) => show(copy.id) },
             ),
         },
         ...(template.builtin
@@ -230,11 +270,16 @@ export function TemplatesTab({ creating, onCreatingChange, onOpenRun, onOpenChan
 
 function TemplateEditor({
   template,
+  unsaved,
+  onSaved,
   onClose,
   onOpenRun,
   onOpenChange,
 }: {
   template: Template | undefined;
+  /** Told whether something typed here would be lost by leaving. */
+  unsaved: RefObject<boolean>;
+  onSaved: (template: Template) => void;
   onClose: () => void;
   onOpenRun: (runId: string) => void;
   onOpenChange: (changeId: string) => void;
@@ -322,6 +367,49 @@ function TemplateEditor({
     );
   };
 
+  const params: TemplateSaveParams = {
+    name: name.trim(),
+    description: description.trim(),
+    kind,
+    body,
+    variables,
+  };
+  // Compared with what was sent and not with what came back: the backend may
+  // spell a variable out more fully than the form does.
+  const written = JSON.stringify(params);
+  const [kept, setKept] = useState(written);
+  useEffect(() => {
+    unsaved.current = written !== kept;
+    return () => {
+      unsaved.current = false;
+    };
+  }, [unsaved, written, kept]);
+  // The button is switched off a moment after the press, and the second click
+  // of a double one can be there first: a new template, which has no id yet,
+  // was then two.
+  const saving = useRef(false);
+  const saveNow = () => {
+    if (saving.current) return;
+    saving.current = true;
+    save.mutate(
+      {
+        ...(template === undefined ? {} : { id: template.id }),
+        ...params,
+        profiles: template?.profiles ?? [],
+        tags: template?.tags ?? [],
+      },
+      {
+        onSuccess: (answer) => {
+          setKept(written);
+          onSaved(answer);
+        },
+        onSettled: () => {
+          saving.current = false;
+        },
+      },
+    );
+  };
+
   const problems = validation.data?.problems ?? [];
 
   return (
@@ -342,18 +430,7 @@ function TemplateEditor({
             icon={Save}
             loading={save.isPending}
             disabled={name.trim() === '' || body.trim() === ''}
-            onClick={() =>
-              save.mutate({
-                ...(template === undefined ? {} : { id: template.id }),
-                name: name.trim(),
-                description: description.trim(),
-                kind,
-                body,
-                variables,
-                profiles: template?.profiles ?? [],
-                tags: template?.tags ?? [],
-              })
-            }
+            onClick={saveNow}
           >
             Save
           </Button>

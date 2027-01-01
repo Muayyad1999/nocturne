@@ -418,7 +418,9 @@ fn a_scan_without_rounds_runs_until_its_console_closes() {
     let began = lab.now();
     let printed = exec(&mut lab, station, "radio Dot11Radio0 scan");
     assert_eq!(lab.now(), began + 10 * MINUTE);
-    assert_eq!(rows(&printed).len(), 1, "{printed}");
+    let (table, end) = printed.split_once('%').unwrap();
+    assert_eq!(rows(table).len(), 1, "{printed}");
+    assert!(end.contains("the command was still running"), "{printed}");
     assert_eq!(state(&mut lab, station), "searching");
 }
 
@@ -518,6 +520,7 @@ fn a_scan_is_refused_where_it_could_not_listen() {
     // A root that may not serve on its channel can still listen on others.
     let options = NodeOptions {
         accepts_disallowed: true,
+        ..NodeOptions::default()
     };
     lab.set_node_options(mast, options).unwrap();
     set(&mut lab, mast, &["scan-list 5180,5745", "channel 5500"]);
@@ -1176,6 +1179,18 @@ fn the_noise_is_the_loudest_neighbour_and_never_their_sum() {
     assert!(detail.contains("\nnoise-floor: -92\n"), "{detail}");
 }
 
+/// What is printed is rounded at the end and only there: -58.50 dBm over
+/// -94.98 are 36.48 dB, although the two figures beside it read -58 and -95.
+#[test]
+fn the_signal_to_noise_is_not_the_difference_of_two_rounded_figures() {
+    let (mut lab, root, station, link) = linked_pair();
+    lab.remove_link(link).unwrap();
+    air(&mut lab, root, station, 78.5);
+    lab.advance(10 * SECOND);
+    let seen = peer(&mut lab, station).unwrap();
+    assert_eq!((seen.signal, seen.noise, seen.snr), (-58, -95, 36));
+}
+
 #[test]
 fn a_penalty_takes_from_the_rate_and_shows_in_no_printed_figure() {
     let (mut lab, _, station, _) = linked_pair();
@@ -1673,8 +1688,16 @@ fn a_source_that_cannot_be_is_refused_and_nothing_changes() {
         let sources = vec![source("TOWER-B", 5765, 20, -40.0, 1.0), bad.clone()];
         let error = lab.set_rf_sources(sources).unwrap_err().to_string();
         assert!(error.contains(why), "{why}: {error}");
-        let fault = lab.inject(Fault::Interferer { source: bad });
+        let fault = lab.inject(Fault::Interferer {
+            source: bad.clone(),
+        });
         let error = fault.unwrap_err().to_string();
+        assert!(error.contains(why), "{why}: {error}");
+        // A lab file that states it is no lab, rather than one with less in
+        // its air than the file says.
+        let mut spec = lab.to_spec();
+        spec.rf.push(bad);
+        let error = Lab::from_spec(&spec).err().unwrap().to_string();
         assert!(error.contains(why), "{why}: {error}");
     }
     // Two of one address at one radio are one too many; at two radios they

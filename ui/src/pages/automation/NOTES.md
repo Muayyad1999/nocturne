@@ -72,6 +72,10 @@ one run view reads runs one way.
   listed (agreement after trimming is not agreement), `+`/`−` are drawn as
   signs as well as colours, and the devices with *no* output are shown with
   their state and their reason rather than left out of the denominator.
+* **The editor of a template outlives its first save.** It is keyed by how
+  often an editor was opened, not by the template's id, which a new one gets
+  only then. *New template* while one is open starts an empty one, and asks
+  first when what is in it was changed since it was saved.
 * **A run is not a change, and the screen never lets that blur.** The
   composer says so above the button and again in the confirmation; a
   template's apply panel says "this drafts a change and touches nothing" and

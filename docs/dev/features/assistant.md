@@ -229,6 +229,7 @@ offered.
 | `list_alerts`, `get_metrics`, `interface_status` | monitoring (metrics as min/avg/max/last + ≤ 60 points) | `alerts.list`, `metrics.query`, `monitor.interfaces` |
 | `query_logs` | syslog/traps/audit. The ISP ledger's entries in the audit trail are never passed on, under any setting (see "What the ledger wrote, elsewhere"): left out and counted; a search of the trail by words leaves them out without a count | `logs.query` |
 | `list_insights` | detected issues with evidence | `insights.list` |
+| `look_up_cameras` | cameras and recorders: state, switch port and building, or why that is not known; one in detail | `cameras.list`, `cameras.get` |
 | `topology_neighbors`, `find_path`, `locate_host` | who connects to whom, path, where an IP/MAC is plugged in | `topology.neighbors/path`, `locate.host` |
 | `ipam_search`, `next_free_address`, `subnet_calc`, `vlsm_plan` | addressing | `ipam.search/next_address`, `tools.subnet`, `tools.vlsm` |
 | `ping`, `traceroute`, `port_check`, `dns_lookup`, `tls_inspect`, `device_ping` | probes from here or from a device | `probe.*` (wait for the job, return the report) |
@@ -236,7 +237,7 @@ offered.
 | `propose_change` | create a change (one or more devices; lines or intended config) and plan it; returns per device the exact commands, predicted diff, risk and protected hits, and the change id | `changes.create` + `changes.plan` (waits for the plan) |
 | `get_change`, `list_changes` | `list_changes {state?, device?, limit?}` reads the change engine's summaries (`devices[].name`), inside a data block | `changes.get/list` |
 | `apply_change` | ask to apply a planned change; the change engine's autonomy policy answers | `changes.assistant_apply` |
-| `design_network`, `create_lab`, `list_labs`, `lab_connectivity`, `lab_probe` | design from requirements; build it as a lab; test it | `design.generate/create_lab`, `labs.list/connectivity/probe` |
+| `design_network`, `create_lab`, `list_labs`, `lab_connectivity`, `lab_probe` | design from requirements; build the design of the same requirements as a lab (made, not started: that is the user’s click); test a running one | `design.generate/create_lab`, `labs.list/connectivity/probe` |
 | `search_notes` | `{query?, device?, site?}` — the team's runbooks: titles and, when search words are given, the passage they were found in. A list of notes never carries a note's body, and no method that returns one is on the allow-list: the tool says the user can open the note | `notes.list` |
 | `validate_profile` | check a device-type profile the model drafted; returns problems. Saving is the user's click, never a tool. | `profiles.validate` |
 | `explain_terminal` | last lines of the terminal session in context | `terminal.snapshot` |

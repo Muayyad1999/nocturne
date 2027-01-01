@@ -6,7 +6,7 @@
 //! reach real hardware. Network devices are driven with the `cisco_ios`
 //! profile; end hosts with `nocturne_sim_host`, which this crate ships.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nocturne_app::inventory::{self, DeviceFilter, DeviceInput};
 use nocturne_app::model::{Device, LabRef, MonitorSpec, Transport};
@@ -144,6 +144,13 @@ pub fn node_profile(model: &str) -> Option<(&'static str, String)> {
     }
 }
 
+/// Whether a node of this model keeps VLANs.
+pub fn is_switch(model: &str) -> bool {
+    nocturne_netsim::catalog()
+        .iter()
+        .any(|info| info.id == model && matches!(info.kind, NodeKind::Switch | NodeKind::L3Switch))
+}
+
 fn role_of(kind: NodeKind) -> String {
     match kind {
         NodeKind::Router => "router",
@@ -193,6 +200,31 @@ pub fn of_lab(app: &App, lab_id: &str) -> AppResult<Vec<Device>> {
     .collect())
 }
 
+/// Lab id → how many inventory devices it has.
+pub fn counts(app: &App) -> AppResult<HashMap<String, usize>> {
+    let mut counts = HashMap::new();
+    let lab_devices = DeviceFilter {
+        lab: Some(true),
+        ..DeviceFilter::default()
+    };
+    for row in inventory::list(app, &lab_devices)? {
+        if let Some(lab) = row.device.lab {
+            *counts.entry(lab.lab_id).or_default() += 1;
+        }
+    }
+    Ok(counts)
+}
+
+/// The nodes of a lab that are no inventory devices, by name: there is no
+/// command line on them to log in to.
+pub fn without(spec: &LabSpec) -> Vec<String> {
+    spec.nodes
+        .iter()
+        .filter(|node| node_profile(&node.model).is_none())
+        .map(|node| node.name.clone())
+        .collect()
+}
+
 /// Node name → device id.
 pub fn device_ids(app: &App, lab_id: &str) -> AppResult<BTreeMap<String, String>> {
     Ok(of_lab(app, lab_id)?
@@ -201,12 +233,27 @@ pub fn device_ids(app: &App, lab_id: &str) -> AppResult<BTreeMap<String, String>
         .collect())
 }
 
-/// Create, rename and remove inventory devices so that they match the lab.
-pub fn sync(app: &App, record: &LabRecord) -> AppResult<()> {
-    sync_spec(app, &record.id, &record.spec)
+/// Create the devices of a new lab, each with the credential `credentials`
+/// holds for its node, if any.
+pub fn create(
+    app: &App,
+    record: &LabRecord,
+    credentials: &BTreeMap<String, String>,
+) -> AppResult<()> {
+    sync_spec(app, &record.id, &record.spec, credentials)
 }
 
-fn sync_spec(app: &App, lab_id: &str, spec: &LabSpec) -> AppResult<()> {
+/// Create, rename and remove inventory devices so that they match the lab.
+pub fn sync(app: &App, record: &LabRecord) -> AppResult<()> {
+    sync_spec(app, &record.id, &record.spec, &BTreeMap::new())
+}
+
+fn sync_spec(
+    app: &App,
+    lab_id: &str,
+    spec: &LabSpec,
+    credentials: &BTreeMap<String, String>,
+) -> AppResult<()> {
     let existing = of_lab(app, lab_id)?;
     let site = site_of(&spec.name);
     let mut keep: Vec<String> = Vec::new();
@@ -251,6 +298,7 @@ fn sync_spec(app: &App, lab_id: &str, spec: &LabSpec) -> AppResult<()> {
                             lab_id: lab_id.to_string(),
                             node: node.name.clone(),
                         }),
+                        credential_id: credentials.get(&node.name).cloned(),
                         ..DeviceInput::default()
                     },
                 )

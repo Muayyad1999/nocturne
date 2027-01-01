@@ -20,11 +20,13 @@ import { confirm } from '@/design/Dialog';
 import { EmptyState } from '@/design/EmptyState';
 import { ErrorState } from '@/design/ErrorState';
 import { Skeleton } from '@/design/Skeleton';
-import { StatusPill } from '@/design/StatusPill';
 import { TimeAgo } from '@/design/TimeAgo';
 import { Toolbar, ToolbarSpacer } from '@/design/Toolbar';
+import { plural } from '@/lib/format';
 import { NewLabDialog } from './NewLabDialog';
+import { notStarted, RunState, secondOfDoubleClick } from './RunState';
 import { TwinDrawer } from './TwinDrawer';
+import { deletionWords, sizeWords } from './words';
 import styles from './LabList.module.css';
 
 export default function LabList() {
@@ -34,13 +36,13 @@ export default function LabList() {
   const [twinning, setTwinning] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
 
-  const create = useRpcMutation<LabView, { name: string; example?: string }>('labs.create', {
-    invalidates: ['labs.'],
-    errorToast: 'The lab was not created',
-  });
+  const create = useRpcMutation<
+    LabView,
+    { name: string; example?: string; first_read?: boolean }
+  >('labs.create', { invalidates: ['labs.'], errorToast: 'The lab was not created' });
   const start = useRpcMutation<LabView, { id: string }>('labs.start', {
     invalidates: ['labs.'],
-    errorToast: 'The lab did not start',
+    errorToast: notStarted,
   });
   const stop = useRpcMutation<unknown, { id: string }>('labs.stop', {
     invalidates: ['labs.'],
@@ -79,7 +81,7 @@ export default function LabList() {
   const deleteLab = async (lab: LabSummary) => {
     const ok = await confirm({
       title: `Delete ${lab.name}?`,
-      description: `The lab, its ${lab.nodes} simulated devices and everything collected from them are removed. This cannot be undone.`,
+      description: deletionWords(lab),
       confirmLabel: 'Delete the lab',
       tone: 'danger',
       confirmText: lab.name,
@@ -95,8 +97,8 @@ export default function LabList() {
     <Page>
       <Toolbar>
         <p className={styles.lead}>
-          Networks simulated inside Nocturne. Every device in one is also an inventory device, so
-          the terminal, the collectors and the change pipeline work on it unchanged.
+          Networks simulated inside Nocturne. Every node you can log in to is also a device in the
+          inventory, so the terminal, the collectors and the change pipeline work on it unchanged.
         </p>
         <ToolbarSpacer />
         <Button icon={Copy} onClick={() => setTwinning(true)}>
@@ -144,23 +146,21 @@ export default function LabList() {
                 <Link to={`/lab/${lab.id}`} className={styles.body}>
                   <span className={styles.head}>
                     <span className={styles.name}>{lab.name}</span>
-                    <StatusPill tone={lab.running ? 'ok' : 'idle'} icon={lab.running ? Play : CircleStop}>
-                      {lab.running ? 'Running' : 'Stopped'}
-                    </StatusPill>
+                    <RunState running={lab.running} starting={lab.starting} />
                   </span>
                   {lab.description && <span className={styles.description}>{lab.description}</span>}
                   <span className={styles.meta}>
-                    {lab.nodes} device{lab.nodes === 1 ? '' : 's'} · {lab.links} cable
-                    {lab.links === 1 ? '' : 's'} · changed <TimeAgo at={lab.updated_at} />
+                    {sizeWords(lab)} · {plural(lab.links, 'cable')} · changed <TimeAgo at={lab.updated_at} />
                   </span>
                 </Link>
                 <div className={styles.actions}>
-                  {lab.running ? (
+                  {lab.running || lab.starting ? (
                     <Button
                       size="sm"
                       icon={CircleStop}
                       loading={stop.isPending && acting === lab.id}
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (secondOfDoubleClick(event)) return;
                         setActing(lab.id);
                         stop.mutate({ id: lab.id }, { onSettled: () => setActing(null) });
                       }}

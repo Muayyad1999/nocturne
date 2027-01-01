@@ -452,6 +452,10 @@ pub fn init(builder: &mut AppBuilder) {
         |app: App, params: locate::Params| async move { locate::locate(&app, &params).await },
     );
     router.add(
+        "locate.hosts",
+        |app: App, params: locate::HostsParams| async move { locate::locate_many(&app, params).await },
+    );
+    router.add(
         "topology.changes",
         |app: App, params: history::Params| async move { history::changes(&app, &params).await },
     );

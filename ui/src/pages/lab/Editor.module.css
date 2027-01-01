@@ -121,3 +121,27 @@
     width: 230px;
   }
 }
+
+/*
+ * A phone: what is selected goes under the canvas, over the whole width.
+ * Beside it, the canvas would be a strip nobody can touch a device in.
+ */
+@container labmain (width < 560px) {
+  .workbench {
+    flex-wrap: wrap;
+  }
+
+  .workbench > :not(.inspector) {
+    height: 58%;
+  }
+
+  .inspector {
+    width: 100%;
+    height: 42%;
+    border-top: 1px solid var(--line);
+  }
+
+  .tip {
+    display: none;
+  }
+}

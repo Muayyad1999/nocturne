@@ -14,7 +14,7 @@ use crate::util::clock::{DateTime, hms, uptime_long};
 
 /// `flash:nvos-l3-universalk9.15.9-3.M.bin`
 fn image_file(node: &Node) -> String {
-    let version = node.model.version.replace('(', "-").replace(')', ".");
+    let version = node.software().replace('(', "-").replace(')', ".");
     format!("{}.{version}.bin", node.model.image.to_ascii_lowercase())
 }
 
@@ -24,7 +24,8 @@ pub(crate) fn version(node: &Node, now: SimTime) -> String {
     let _ = writeln!(
         out,
         "Nocturne Virtual Software ({}), Version {}, RELEASE SOFTWARE (fc1)",
-        model.image, model.version
+        model.image,
+        node.software()
     );
     out.push_str("Lab device simulated by Nocturne - not a vendor image\n");
     out.push_str("ROM: Bootstrap program is NVOS boot loader\n\n");
@@ -256,7 +257,7 @@ pub(crate) fn flash(node: &Node, now: SimTime) -> String {
             "vlan.dat".to_string(),
         ));
     }
-    if let Some(startup) = &node.startup {
+    if let Some(startup) = node.saved_config() {
         files.push((startup.len() as u64, stamp(now), "config.text".to_string()));
     }
     let used: u64 = files.iter().map(|(size, _, _)| size).sum();

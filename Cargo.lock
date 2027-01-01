@@ -3758,6 +3758,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "nocturne-cabling"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "encoding_rs",
+ "icu_normalizer",
+ "nocturne-drivers",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nocturne-cameras"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "csv",
+ "nocturne-app",
+ "nocturne-drivers",
+ "nocturne-tools",
+ "parking_lot",
+ "pretty_assertions",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "nocturne-changes"
 version = "0.1.0"
 dependencies = [
@@ -3900,6 +3936,7 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.42.0",
  "regex",
+ "regex-syntax",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -3947,6 +3984,7 @@ dependencies = [
 name = "nocturne-ipam"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "csv",
  "nocturne-app",
  "nocturne-drivers",
@@ -4081,6 +4119,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tracing",
+ "winping-rs",
  "x509-parser",
 ]
 
@@ -4135,6 +4174,29 @@ dependencies = [
  "parking_lot",
  "pretty_assertions",
  "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "nocturne-places"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "flate2",
+ "hex",
+ "nocturne-app",
+ "nocturne-cabling",
+ "nocturne-drivers",
+ "parking_lot",
+ "pretty_assertions",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4240,6 +4302,7 @@ dependencies = [
  "nocturne-app",
  "nocturne-assistant",
  "nocturne-automation",
+ "nocturne-cameras",
  "nocturne-changes",
  "nocturne-config",
  "nocturne-detect",
@@ -4251,6 +4314,7 @@ dependencies = [
  "nocturne-logs",
  "nocturne-monitor",
  "nocturne-ops",
+ "nocturne-places",
  "nocturne-terminal",
  "nocturne-toolbox",
  "nocturne-topology",
@@ -8639,6 +8703,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winping-rs"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c08a5615d567391ec0bd3563e6530219887ffbe07731dedb45690125ce8fba44"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

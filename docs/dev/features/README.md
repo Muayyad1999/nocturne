@@ -7,7 +7,8 @@ the RPC surface (`app.rpc("config.backup", …)`) and events, so they can be
 built, tested and replaced independently. `crates/nocturne-suite` wires them
 together; the desktop shell and the server only see the suite.
 
-Each feature has a spec in this directory. Sections a spec marks **contract**
+Each feature has a spec in this directory (`places.md` is the short one of
+`../spec-physical.md`). Sections a spec marks **contract**
 (RPC names, parameter and result shapes, events) are fixed — the UI and the
 assistant are written against them. Everything else is the author's call.
 
@@ -80,6 +81,8 @@ Cli::{read(cmd) -> CommandOutput   // refuses anything the platform policy does 
      session() -> &mut nocturne_drivers::session::CliSession   // exec / configure / save / fetch_config — unchecked: for the change engine only
      hostname(), take_transcript(), close().await, device, platform, info}
 connect::exec(app, device_id, &[commands]) -> AppResult<Vec<CommandOutput>>    // read-only batch;  connect::verifier(app) for ad-hoc SSH
+// Every command is typed whole or not at all: one the console would take for keys, or cut short, is `invalid` and nothing was sent
+// (profile `cli.typing`; `Platform::keys_for(command, config)` asks the same question before there is a session).
 // one automated session per device at a time (configurable): a second `cli()` waits, then fails with `unavailable`.
 
 // logins/, certificates/, stream/ — the one door to devices with a web page (sign-in.md). Never open a connection to one of your own:
@@ -94,6 +97,11 @@ let job = jobs::start(app, JobSpec::new("config.backup", "Back up 12 devices").d
     ctx.info("…"); ctx.device(&id, "warn", "…"); ctx.check()?;                   // log lines; Err(cancelled) once cancelled
     Ok(json!({ … }))                                                            // becomes job.result
 });
+// A device line of level `error` says that the job failed for that device (`Job.failed`); a step that went wrong is a `warn`.
+// Failed for every device: the job ends as `failed` ("all 6 failed"); for some: `succeeded`, "6 of 40 failed" — or `failed` when the vault was locked under it.
+// A device that was passed over (`ctx.skipped(&id, why)`, a `warn` line) is neither: where all the others failed the job has `failed`, where all were skipped it has `succeeded`.
+// Work that judges its devices itself (a change, whose `error` lines are steps) ends with `ctx.judged(failed, nothing_done, result)`: a change that holds on no device is a failed job, "rolled back: …".
+// Cancelled with something to show for it: `return ctx.cut_short(json!({ … }))` ends it as `cancelled` and keeps the result.
 return Ok(jobs::started(&job));                                                 // RPC result {job_id}; UI follows `jobs.changed` / `jobs.log`
 
 // collect.rs — structured device data (facts, interfaces, neighbors, vlans, mac_table, arp, routes, health, inventory, qos, radio, radio_peers)
@@ -103,10 +111,11 @@ collect::latest(app, device_id, Kind) -> AppResult<Option<Stored{device_id, kind
                                                                    // None = never read (or the read failed); Some with no rows = read, and the device has none.
                                                                    // unverified (JSON: present only when true) = read by a profile that lists the kind under `unverified:`
 collect::unverified(app, device_id, Kind) -> AppResult<bool>       // the same, of the device's profile, for a device with nothing stored yet
+                                                                   // `radio` and `radio_peers` are never in that list: they are labelled per row, by `platform.profile.radio_unverified(stack, role)`
 collect::previous(app, device_id, Kind)                            // the generation before `latest` — for "what changed since last time"
 collect::latest_all(app, Kind) -> AppResult<Vec<Stored>>;  stored.typed::<T>() -> Vec<T>            // T = nocturne_drivers::model::{Interface, Neighbor, …}
 collect::store(app, device_id, Kind, rows, source) / store_many(..) // for feeders other than the CLI (SNMP, the lab); tests use it to hand-build data
-RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true}] / collect.run {device_ids, kinds?} -> {job_id};  event collect.updated {device_id, kinds, at, source}
+RPC: collect.get {id, kind, previous?} -> Stored | null / collect.status {id} -> [{kind, collected_at, source, rows, unverified?: true}] / collect.run {device_ids, kinds?} -> {job_id}, a job with {devices, failed} and, when it was cancelled, {interrupted, not_asked};  event collect.updated {device_id, kinds, at, source}
 
 // settings.rs
 settings::declare(builder, "section", &Defaults);  settings::get::<T>(app, "section");  RPC settings.get/set/all;  event settings.changed

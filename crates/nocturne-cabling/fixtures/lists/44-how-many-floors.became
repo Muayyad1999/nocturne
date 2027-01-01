@@ -1,0 +1,20 @@
+about places | cells parted by comma | headings in row 1
+column "Building" is building
+column "Address" is postal
+column "Floors" is leave (It says how many there are, and not which.)
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [3, 4] taken: place:hq
+rows: 2 new, 1 changed, 1 skipped
+makes building "Building E" in "HQ" for 1 rows
+makes building "Chapel" in "HQ" for 1 rows
+
+1 skipped: The headings
+
+2 changed: Writes what is new
+    "Building B" is place:b
+  > place.save address="Main St 4" ref="place:b"
+
+3 new: Makes a building in HQ
+  > place.save address="Main St 5" ref="tmp:p1"
+
+4 new: Makes a building in HQ
+  > place.save address="Hill Rd 1" ref="tmp:p2"

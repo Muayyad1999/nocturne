@@ -3954,9 +3954,10 @@ each change (`design.generate`; it reads no clock and creates nothing).
 * **Build it in the lab**: `design.create_lab`, then `labs.start`, then
   `labs.connectivity`, as three lines that fill in: "19 devices · started ·
   all 210 pairs that should reach each other do", and the lab opens. A pair
-  that fails is shown with its reason. (`docs/dev/features/lab.md` says that
-  `design.create_lab` does all three; it makes the lab only. The document is
-  put right.)
+  that fails is shown with its reason. (`design.create_lab` makes the lab
+  only. Its devices get a login made for this lab, kept in the vault and shown
+  once, `{show_login: true}`, and are read and backed up by themselves when
+  the lab first runs: `docs/dev/features/lab.md`.)
 * **Take it along**: the document (Markdown), or the configurations of all
   devices (one file, or one each in a `.tar`), naming the ones that have none.
 
@@ -4252,7 +4253,7 @@ Built in: `terminal` *Repaired first*; `transfers` the rest.
 | 24 | Tools | *Trace the way* from a device lists bare addresses, although each belongs to a known one (seen): the name beside each, all in one call (`locate.hosts`, `ipam.names`, where the build has them) | `tools` |
 | 25 | Logs | The lines of a device that was deleted stand under its id, `ncyyupblz5xr…` (seen: `LinesPane.tsx`, `DetectionsPane.tsx`, `ReceiversPane.tsx`): "a deleted device", and the address they came from | `follow-ups-1` |
 | 26 | Map | Two things that say the same name are one (read: `data.rs`, `unmanaged_identity`): sixty new cameras that all call themselves `IPC`, or two small switches called `Switch`, are one box with sixty cables. The number each of them says as well (its chassis, by LLDP) is thrown away where there is a name. `Neighbor` gains `chassis`, filled from the command line and over SNMP; a thing nobody knows is told apart by it first and by its name after; where a name comes twice its last digits stand beside it. A place somebody gave it on the map under the old key goes to the one that answers to that name, if it is one | the field and its readers `base`; the map `maps` |
-| 27 | Monitoring, Discovery | On Windows every echo is a program (`ping.exe`): no socket for echoes is open to a program without an administrator's rights (read: `ping/system.rs`). Three a minute for every device: 240 devices start twelve programs a second, all day, and a search looks at 32 addresses at a time, however many it was told. Windows has a call for it that asks for no rights (`IcmpSendEcho2Ex`), and `ping-async` wraps it (MIT, on the `windows` crate that is in the tree already; read, not tried). It comes between the sockets and the program, which stays as the last way; size, waiting time and "not reachable, says 10.0.0.1" mean the same in all three | `echo` |
+| 27 | Monitoring, Discovery | On Windows every echo is a program (`ping.exe`): no socket for echoes is open to a program without an administrator's rights (read: `ping/system.rs`). Three a minute for every device: 240 devices start twelve programs a second, all day, and a search looks at 32 addresses at a time, however many it was told. Windows has a call for it that asks for no rights (`IcmpSendEcho2Ex`), and `winping-rs` =0.11.0 wraps it (MIT or Apache-2.0, needs only `windows-sys`; `ping-async` was read and is not enough, `spec-netprobe.md` says why). On Windows the call comes first, a raw socket second, and the program stays as the last way; size, waiting time and "not reachable, says 10.0.0.1" mean the same in all three | `echo` |
 
 **The 81 methods no screen calls.** Discovery's ten have a screen on its way.
 Fifty-eight get one here: `checks.*` (1); `monitor.qos` (10e); `vault.unlock`,
@@ -5862,7 +5863,7 @@ Shared by all and edited by none: `crates/nocturne-suite/**`, the assistant's
 `boundary.rs`, the workspace's `Cargo.toml`, `docs/STATUS.md`, `README.md`,
 `.github/**`. A delivery's report says what it needs in them. Known already:
 `image` (png, jpeg, webp) for `files`; `minijinja`'s feature `fuel` for
-`follow-ups-2`; `ping-async` for `echo`; the methods of part 12 for the
+`follow-ups-2`; `winping-rs` =0.11.0 for `echo`; the methods of part 12 for the
 suite's test and the boundary.
 
 A test that exists and says how things were (a second click that opens, a

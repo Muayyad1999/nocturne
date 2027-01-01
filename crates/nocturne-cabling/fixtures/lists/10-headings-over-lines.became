@@ -1,0 +1,30 @@
+about things | cells parted by line | no headings
+column "-" is name
+takes [kind] Nothing says what the new things are. What are they? (unmanaged switch | switch | camera | access point | recorder | phone | patch panel | It is not known) rows [3, 4, 8, 11] taken: kind:unknown
+rows: 4 new, 1 changed, 1 same, 3 skipped
+makes 4 x thing
+
+1 skipped: Says where the rows below are
+
+2 same: Nothing new
+    "SW-A1" is gear:a1sw
+
+3 new: New thing in Building A
+  > gear.save place="place:a" tmp="g1" name="UM-11"
+
+4 new: New thing in Building A
+  > gear.save place="place:a" tmp="g2" name="UM-12"
+
+6 skipped: Says where the rows below are
+
+7 changed: Goes to Building B
+    "SW-B2" is gear:b2
+  > gear.put place="place:b" ref="gear:b2"
+
+8 new: New thing in Building B
+  > gear.save place="place:b" tmp="g3" name="UM-21"
+
+10 skipped: Says where the rows below are
+
+11 new: New thing in Library
+  > gear.save place="place:lib" tmp="g4" name="UM-31"

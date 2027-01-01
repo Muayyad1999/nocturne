@@ -1,0 +1,19 @@
+about things | cells parted by comma | no headings
+column "-" is name
+column "-" is address (Devices of the inventory are found by it. It is written nowhere: for things that are not in the inventory, make it a field of your own.)
+column "-" is building
+ASKS [same:attica:HQ / Building C] There is a “ATTIC-A” in Building A already. Is this the same, or another one in Building C? (The same | Another one, in Building C) rows [3]
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [1, 2] taken: kind:switch
+rows: 1 ask, 2 new
+makes 2 x switch
+
+1 new: New switch in Building B
+    "B" means "Building B", is place:b
+  > gear.save place="place:b" tmp="g1" name="SW-21" kind="switch"
+
+2 new: New switch in Building C
+    "C" means "Building C", is place:c
+  > gear.save place="place:c" tmp="g2" name="SW-22" kind="switch"
+
+3 ask: Waits for an answer
+    "C" means "Building C", is place:c

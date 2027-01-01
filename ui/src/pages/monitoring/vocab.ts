@@ -390,21 +390,33 @@ export function conditionMetric(condition: Condition): string | null {
 
 // ------------------------------------------------------------------- scopes
 
-/** "Every device" or the facets a scope names, as one short phrase. */
-export function scopeText(scope: {
-  sites: string[];
-  roles: string[];
-  tags: string[];
-  device_ids: string[];
-  include_lab: boolean;
-}): string {
+/**
+ * "Every device" or the facets a scope names, as one short phrase.
+ *
+ * `labs` is who decides about devices in labs. A rule judges them only when
+ * its scope says so, and one that does not says that here, or a dead device of
+ * the demo network is waited on for ever. A maintenance window covers them
+ * whatever its scope says (`scope::matches`, `lab_gate`).
+ */
+export function scopeText(
+  scope: {
+    sites: string[];
+    roles: string[];
+    tags: string[];
+    device_ids: string[];
+    include_lab: boolean;
+  },
+  labs: 'the scope' | 'always' = 'the scope',
+): string {
   const parts: string[] = [];
   if (scope.sites.length) parts.push(`sites ${scope.sites.join(', ')}`);
   if (scope.roles.length) parts.push(`roles ${scope.roles.join(', ')}`);
   if (scope.tags.length) parts.push(`tags ${scope.tags.join(', ')}`);
   if (scope.device_ids.length) parts.push(`${formatCount(scope.device_ids.length)} named devices`);
   const where = parts.length === 0 ? 'Every device' : parts.join(', ').replace(/^./, (first) => first.toUpperCase());
-  return scope.include_lab ? `${where}, lab included` : where;
+  if (labs === 'always') return where;
+  if (scope.include_lab) return `${where}, lab included`;
+  return parts.length === 0 ? 'Every device but those in labs' : `${where}, but none in a lab`;
 }
 
 // ----------------------------------------------------------- device status
@@ -422,9 +434,9 @@ export const DEVICE_STATUS: Record<DeviceStatus, StatusInfo> = {
   up: { label: 'Up', tone: 'ok', help: 'The last poll was answered.' },
   down: { label: 'Down', tone: 'crit', help: 'Several polls in a row went unanswered.' },
   unknown: {
-    label: 'Not polled',
+    label: 'Unknown',
     tone: 'idle',
-    help: 'Monitoring is on for this device but it has not been polled yet.',
+    help: 'Monitoring is on for this device, but it has not been polled yet, or this computer could not ask it.',
   },
   unmonitored: {
     label: 'Not monitored',
@@ -435,7 +447,8 @@ export const DEVICE_STATUS: Record<DeviceStatus, StatusInfo> = {
 
 /**
  * Four different things, and they must not look alike: polled and answering,
- * polled and silent, monitored but not yet polled, and not monitored at all.
+ * polled and silent, monitored without a verdict (not yet polled, or this
+ * computer could not ask it), and not monitored at all.
  */
 export function deviceStatus(device: {
   monitor: { enabled: boolean };

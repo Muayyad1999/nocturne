@@ -1,0 +1,159 @@
+about things | cells parted by tab | no headings
+column "-" is name
+column "-" is building
+takes [kind:switch] The new switches are not in the inventory. What are they? (Switches, nothing more is known | Unmanaged switches, which nobody can ask) rows [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] taken: kind:switch
+takes [top] In which site are the new buildings? (HQ | In none, they stand for themselves) rows [31, 32, 33, 34, 35, 36, 37, 38, 39, 40] taken: place:hq
+rows: 38 new, 1 changed, 1 same
+makes building "Building D" in "HQ" for 10 rows
+makes 38 x switch
+
+1 same: Nothing new
+    "SW-A1" is gear:a1sw
+    "Building A" is place:a
+
+2 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g1" name="SW-A2" kind="switch"
+
+3 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g2" name="SW-A3" kind="switch"
+
+4 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g3" name="SW-A4" kind="switch"
+
+5 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g4" name="SW-A5" kind="switch"
+
+6 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g5" name="SW-A6" kind="switch"
+
+7 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g6" name="SW-A7" kind="switch"
+
+8 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g7" name="SW-A8" kind="switch"
+
+9 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g8" name="SW-A9" kind="switch"
+
+10 new: New switch in Building A
+    "Building A" is place:a
+  > gear.save place="place:a" tmp="g9" name="SW-A10" kind="switch"
+
+11 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g10" name="SW-B1" kind="switch"
+
+12 changed: Goes to Building B
+    "SW-B2" is gear:b2
+    "Building B" is place:b
+  > gear.put place="place:b" ref="gear:b2"
+
+13 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g11" name="SW-B3" kind="switch"
+
+14 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g12" name="SW-B4" kind="switch"
+
+15 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g13" name="SW-B5" kind="switch"
+
+16 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g14" name="SW-B6" kind="switch"
+
+17 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g15" name="SW-B7" kind="switch"
+
+18 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g16" name="SW-B8" kind="switch"
+
+19 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g17" name="SW-B9" kind="switch"
+
+20 new: New switch in Building B
+    "Building B" is place:b
+  > gear.save place="place:b" tmp="g18" name="SW-B10" kind="switch"
+
+21 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g19" name="SW-C1" kind="switch"
+
+22 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g20" name="SW-C2" kind="switch"
+
+23 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g21" name="SW-C3" kind="switch"
+
+24 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g22" name="SW-C4" kind="switch"
+
+25 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g23" name="SW-C5" kind="switch"
+
+26 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g24" name="SW-C6" kind="switch"
+
+27 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g25" name="SW-C7" kind="switch"
+
+28 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g26" name="SW-C8" kind="switch"
+
+29 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g27" name="SW-C9" kind="switch"
+
+30 new: New switch in Building C
+    "Building C" is place:c
+  > gear.save place="place:c" tmp="g28" name="SW-C10" kind="switch"
+
+31 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g29" name="SW-D1" kind="switch"
+
+32 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g30" name="SW-D2" kind="switch"
+
+33 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g31" name="SW-D3" kind="switch"
+
+34 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g32" name="SW-D4" kind="switch"
+
+35 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g33" name="SW-D5" kind="switch"
+
+36 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g34" name="SW-D6" kind="switch"
+
+37 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g35" name="SW-D7" kind="switch"
+
+38 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g36" name="SW-D8" kind="switch"
+
+39 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g37" name="SW-D9" kind="switch"
+
+40 new: New switch in Building D
+  > gear.save place="tmp:p1" tmp="g38" name="SW-D10" kind="switch"
