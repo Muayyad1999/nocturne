@@ -1049,7 +1049,9 @@ pub fn is_global(line: &str, syntax: Syntax) -> bool {
         .or_else(|| line.strip_prefix("undo "))
         .unwrap_or(line);
     match syntax {
-        Syntax::Ios => IOS_GLOBAL.is_match(line) || opens_ios_section(line),
+        Syntax::Ios => {
+            (IOS_GLOBAL.is_match(line) && !IOS_OF_A_PORT.is_match(line)) || opens_ios_section(line)
+        }
         Syntax::Vrp => VRP_GLOBAL.is_match(line) || VRP_SECTION.is_match(line),
         _ => false,
     }
@@ -1106,9 +1108,16 @@ fn closed_by(line: &str) -> Option<&'static str> {
 /// a sub-command of an interface, a line or a routing process.
 static IOS_GLOBAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:hostname |sysname |username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast default|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
+        r"(?i)^(?:hostname |sysname |username |enable (?:secret|password)\b|aaa |snmp-server |banner |clock |vtp |access-list |ip route |ipv6 route |ip domain|ip name-server |ip http |ip ssh |ip default-gateway |ip routing\b|ip forward-protocol |spanning-tree mode |spanning-tree vlan |spanning-tree portfast (?:edge |network |normal )?(?:bpduguard |bpdufilter )?default$|lldp run\b|cdp run\b|vlan internal |mac address-table |errdisable |boot system |crypto key |license |service (?:password-encryption|timestamps|compress|sequence|unsupported)\b)",
     )
     .expect("ios global pattern")
+});
+
+/// What only starts like one of those: one VLAN's cost on this port, the clock
+/// of a serial line.
+static IOS_OF_A_PORT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:spanning-tree vlan \S+ (?:cost|port-priority)\b|clock rate )")
+        .expect("ios port pattern")
 });
 
 static VRP_SECTION: LazyLock<Regex> = LazyLock::new(|| {

@@ -419,6 +419,8 @@ const ROUTER: &[&str] = &[
     "mpls ...",
     "neighbor * activate|additional-paths|advertise|advertise-map|advertisement-interval|allowas-in|as-override|bfd|bmp-activate|capability|cluster-id|cost|database-filter|default-originate|description|disable-connected-check|distribute-list|dmzlink-bw|ebgp-multihop|fall-over|filter-list|ha-mode|inherit|internal-vpn-client|local-as|log-neighbor-changes|maximum-prefix|next-hop-self|next-hop-unchanged|password|path-attribute|peer-group|poll-interval|prefix-list|priority|remote-as|remove-private-as|route-map|route-reflector-client|route-server-client|send-community|send-label|shutdown|slow-peer|soft-reconfiguration|soo|timers|translate-update|transport|ttl|ttl-security|unsuppress-map|update-source|version|weight ...",
     "neighbor * # ...",
+    // The same on EOS.
+    "neighbor * peer group *",
     "net ...",
     "network # area ...",
     "network # # area ...",

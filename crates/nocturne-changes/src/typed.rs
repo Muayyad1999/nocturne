@@ -557,7 +557,12 @@ impl Reader<'_, '_> {
         let Some(open) = self.place.open().first() else {
             let lower = line.to_ascii_lowercase();
             let bare = lower.strip_prefix("no ").unwrap_or(&lower);
-            return match SUB_COMMANDS.iter().find(|sub| bare.starts_with(**sub)) {
+            // `spanning-tree portfast default` is for all the ports there are.
+            let stray = SUB_COMMANDS
+                .iter()
+                .find(|sub| bare.starts_with(**sub))
+                .filter(|_| !hier::is_global(line, self.device.syntax()));
+            return match stray {
                 Some(sub) => Err(format!(
                     "`{shown}` is a sub-command (`{}` belongs inside a section): put the `interface …`, `line …`, `router …` or `vlan …` line it belongs to in front of it",
                     sub.trim()
@@ -1060,6 +1065,89 @@ mod tests {
             ]
         );
         assert!(unknown.is_empty());
+    }
+
+    /// The configurations in the fixtures of `nocturne-drivers`, each typed on
+    /// the device that printed it: nothing in them is cut short, and nothing
+    /// is said in other words.
+    #[test]
+    fn what_a_device_prints_is_taken_as_it_is() {
+        let (registry, _) = nocturne_drivers::profile::Registry::builtin();
+        for (id, config) in [
+            (
+                "cisco_ios",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_ios/config/access-switch.txt"
+                ),
+            ),
+            (
+                "cisco_ios",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_ios/config/asr-subinterfaces.txt"
+                ),
+            ),
+            (
+                "cisco_nxos",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/cisco_nxos/config/leaf-switch.txt"
+                ),
+            ),
+            (
+                "arista_eos",
+                include_str!(
+                    "../../nocturne-drivers/tests/profiles/arista_eos/config/leaf-switch.txt"
+                ),
+            ),
+        ] {
+            let platform = registry.get(id).expect(id);
+            let tree = ConfigTree::parse(config, Syntax::Ios);
+            let hide = Hider::for_patterns(&platform.profile.config.secrets);
+            let printed = sent(&tree.roots);
+            assert_eq!(short_lines(&printed, Syntax::Ios, &hide), [], "{id}");
+            for exact in [false, true] {
+                let mut device = Device::of(&tree, &platform, "SW1");
+                let read = config_of(config, exact, &mut device);
+                assert_eq!(read.written, [], "{id}");
+                assert_eq!(read.doubts, [], "{id}");
+                assert_eq!(ConfigTree::parse(&read.text, Syntax::Ios), tree, "{id}");
+                assert_eq!(device.doubts(&printed), [], "{id}");
+            }
+        }
+    }
+
+    /// The lines that make this configuration, each section left before the
+    /// next.
+    fn sent(nodes: &[Node]) -> Vec<String> {
+        nodes
+            .iter()
+            .flat_map(|node| {
+                let mut lines = vec![node.text.clone()];
+                if !node.children.is_empty() {
+                    lines.extend(sent(&node.children));
+                    lines.push("exit".into());
+                }
+                lines
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_line_that_is_written_out_is_never_taken_for_one_cut_short() {
+        let hide = Hider::for_patterns(&[]);
+        let tree = ConfigTree::parse(include_str!("../tests/fixtures/ios-lines.txt"), Syntax::Ios);
+        let printed = sent(&tree.roots);
+        assert!(printed.len() > 800);
+        let mut device = Device {
+            syntax: Some(Syntax::Ios),
+            ..Device::default()
+        };
+        if let Err(refused) = super::lines(&printed, &mut device, &hide) {
+            panic!("{:#}", refused.details.unwrap()["lines"]);
+        }
+    }
+
+    fn config_of(text: &str, exact: bool, device: &mut Device) -> Configured {
+        super::config(text, exact, device).expect("a configuration a device printed")
     }
 
     #[test]

@@ -187,6 +187,13 @@ fn leading_keywords(words: &[&str], known: usize) -> Look {
                 .is_some_and(|word| COS_AFTER.contains(&word));
         if let Some(keyword) = keyword(&lower).filter(|_| !cut_cost) {
             if token != lower && at >= known && !EITHER_CASE.contains(&keyword) {
+                // Behind words that are not all known it is as likely what
+                // somebody called something (`ip nat inside source list NAT`,
+                // `aaa authentication login CON local`), and written small it
+                // would be another one.
+                if at > 0 && is_capitals(token) {
+                    return Look::Unknown(token.to_string());
+                }
                 return short(at, vec![keyword]);
             }
             if FREE_TEXT.contains(&keyword) || VALUES.contains(&keyword) {
@@ -259,6 +266,10 @@ const EITHER_CASE: &[&str] = &["dot1q"];
 /// `match cos`, `set cos`, `mls qos trust cos`, `mls qos cos 5`.
 const COS_AFTER: &[&str] = &["match", "set", "trust", "qos"];
 
+fn is_capitals(word: &str) -> bool {
+    !word.contains(|c: char| c.is_ascii_lowercase())
+}
+
 fn keyword(lower: &str) -> Option<&'static str> {
     KEYWORDS.binary_search(&lower).ok().map(|at| KEYWORDS[at])
 }
@@ -328,6 +339,7 @@ const KEYWORDS: &[&str] = &[
     "any",
     "area",
     "arp",
+    "auth",
     "authentication",
     "authorization",
     "auto",
@@ -405,6 +417,7 @@ const KEYWORDS: &[&str] = &[
     "fair-queue",
     "filter",
     "first",
+    "flow",
     "flowcontrol",
     "forward",
     "forward-protocol",
@@ -468,6 +481,7 @@ const KEYWORDS: &[&str] = &[
     "mls",
     "mode",
     "monitor",
+    "monitoring",
     "motd",
     "mst",
     "mtu",
@@ -540,6 +554,7 @@ const KEYWORDS: &[&str] = &[
     "redundancy",
     "remaining",
     "remark",
+    "remote",
     "remote-as",
     "remove",
     "reset",
@@ -553,10 +568,12 @@ const KEYWORDS: &[&str] = &[
     "routing",
     "rp-address",
     "runts",
+    "schedule",
     "scheduler",
     "secondary",
     "secret",
     "send",
+    "seq",
     "sequence",
     "server",
     "service",
@@ -578,6 +595,7 @@ const KEYWORDS: &[&str] = &[
     "sticky",
     "storm-control",
     "stub",
+    "summary",
     "summary-address",
     "suppress",
     "switch",
@@ -591,6 +609,7 @@ const KEYWORDS: &[&str] = &[
     "telnet",
     "time",
     "timeout",
+    "timer",
     "timers",
     "timezone",
     "track",
@@ -781,8 +800,14 @@ mod tests {
             inspect("  Switchport   Mode   trunk "),
             Verdict::Refuse(_)
         ));
-        // A label in capitals is a value, not a keyword.
+        // A label in capitals is a value, not a keyword, and one that happens
+        // to be a keyword is left to whoever reads the plan: in small letters
+        // it is another list.
         assert_eq!(inspect("ip access-list extended WEB"), Verdict::Full);
+        assert_eq!(
+            inspect("ip nat inside source list NAT pool P overload"),
+            Verdict::Unknown("NAT".into())
+        );
     }
 
     #[test]

@@ -1,0 +1,879 @@
+! Lines as an IOS, IOS-XE or EOS device writes them, one of each form, for the
+! test that none of them is taken for one that is cut short. Written by hand
+! after the makers' command references; no device printed this file, and as a
+! configuration it makes no sense.
+service timestamps debug datetime msec localtime show-timezone
+service timestamps log datetime msec localtime show-timezone year
+service password-encryption
+service unsupported-transceiver
+service call-home
+boot-start-marker
+boot-end-marker
+enable secret 9 $9$abc
+aaa new-model
+aaa group server tacacs+ TACS
+ server name ISE1
+ ip vrf forwarding MGMT
+ ip tacacs source-interface Vlan99
+ server-private 10.1.1.1 key 7 0701
+aaa group server radius RADS
+ server name R1
+ deadtime 15
+ load-balance method least-outstanding
+aaa authentication login default group tacacs+ local
+aaa authentication login CON local enable
+aaa authentication enable default group tacacs+ enable
+aaa authentication dot1x default group radius
+aaa authorization console
+aaa authorization config-commands
+aaa authorization exec default group tacacs+ local if-authenticated
+aaa authorization commands 15 default group tacacs+ local none
+aaa authorization network default group radius
+aaa accounting update newinfo periodic 2880
+aaa accounting dot1x default start-stop group radius
+aaa accounting exec default start-stop group tacacs+
+aaa accounting commands 15 default start-stop group tacacs+
+aaa server radius dynamic-author
+ client 10.1.1.1 server-key 7 0701
+ auth-type any
+aaa session-id common
+clock timezone AST 3 0
+clock summer-time EDT recurring
+switch 1 provision ws-c2960x-48fps-l
+system mtu routing 1500
+ip routing
+ip cef
+no ip source-route
+ip arp inspection vlan 10,20
+ip arp inspection validate src-mac dst-mac ip
+ip dhcp excluded-address 10.0.0.1 10.0.0.10
+ip dhcp bootp ignore
+ip dhcp pool USERS
+ network 10.0.0.0 255.255.255.0
+ default-router 10.0.0.1
+ dns-server 8.8.8.8 1.1.1.1
+ domain-name corp.local
+ lease 0 8
+ option 43 hex f104.0a00.0001
+ option 150 ip 10.1.1.1
+ip dhcp snooping vlan 10,20
+no ip dhcp snooping information option
+ip dhcp snooping
+no ip domain-lookup
+no ip domain lookup
+ip domain-name corp.local
+ip domain name corp.local
+ip name-server 10.1.1.1 10.1.1.2
+ip name-server vrf MGMT 10.1.1.1
+login block-for 120 attempts 3 within 60
+login on-failure log
+login on-success log
+ipv6 unicast-routing
+ipv6 nd raguard policy HOSTS
+vtp mode transparent
+vtp domain CORP
+mls qos map cos-dscp 0 8 16 24 32 46 48 56
+mls qos srr-queue output cos-map queue 1 threshold 3 5
+mls qos queue-set output 1 buffers 10 10 26 54
+mls qos
+crypto pki trustpoint TP-self-signed-1
+ enrollment selfsigned
+ subject-name cn=IOS-Self-Signed-Certificate-1
+ revocation-check none
+ rsakeypair TP-self-signed-1
+crypto pki certificate chain TP-self-signed-1
+dot1x system-auth-control
+archive
+ path flash:archive
+ write-memory
+ maximum 10
+ time-period 1440
+ log config
+  logging enable
+  logging size 500
+  notify syslog contenttype plaintext
+  hidekeys
+spanning-tree mode rapid-pvst
+spanning-tree loopguard default
+spanning-tree logging
+spanning-tree portfast default
+spanning-tree portfast edge default
+spanning-tree portfast bpduguard default
+spanning-tree portfast edge bpduguard default
+spanning-tree extend system-id
+spanning-tree pathcost method long
+spanning-tree vlan 1-4094 priority 4096
+spanning-tree mst configuration
+ name REGION
+ revision 1
+ instance 1 vlan 10, 20
+errdisable recovery cause udld
+errdisable recovery cause bpduguard
+errdisable recovery interval 300
+port-channel load-balance src-dst-ip
+redundancy
+ mode sso
+vlan internal allocation policy ascending
+vlan 10
+ name USERS
+ private-vlan primary
+ private-vlan association 101,102
+ remote-span
+vlan access-map VM 10
+ match ip address 101
+ action forward
+vlan filter VM vlan-list 10
+lldp run
+cdp timer 30
+udld aggressive
+track 1 ip sla 1 reachability
+track 2 interface GigabitEthernet0/0 line-protocol
+ delay down 10 up 20
+ip tcp synwait-time 10
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 2
+ip ssh source-interface Vlan99
+ip ssh logging events
+ip ssh client algorithm mac hmac-sha2-256
+ip ssh server algorithm encryption aes256-ctr aes192-ctr
+ip scp server enable
+class-map match-any VOICE
+ match dscp ef
+ match access-group name VOICE
+ match protocol sip
+ match vlan 10
+policy-map QOS
+ class VOICE
+  priority percent 20
+  police cir 128000 bc 8000 conform-action transmit exceed-action drop
+  police 1000000 8000 exceed-action drop
+  set dscp ef
+ class class-default
+  bandwidth remaining percent 20
+  fair-queue
+  random-detect dscp-based
+  shape average 10000000
+  queue-limit 64 packets
+key chain EIGRP
+ key 1
+  key-string 7 0701
+  accept-lifetime 00:00:00 Jan 1 2020 infinite
+  send-lifetime 00:00:00 Jan 1 2020 infinite
+  cryptographic-algorithm hmac-sha-256
+vrf definition CUST
+ rd 65000:1
+ route-target export 65000:1
+ route-target import 65000:1
+ address-family ipv4
+ exit-address-family
+ip vrf RED
+ rd 1:1
+ route-target both 1:1
+crypto isakmp policy 10
+ encr aes 256
+ hash sha256
+ authentication pre-share
+ group 14
+ lifetime 28800
+crypto isakmp key S3cret address 192.0.2.1
+crypto isakmp keepalive 10 3 periodic
+crypto isakmp profile P1
+ keyring KR
+ match identity address 192.0.2.1 255.255.255.255
+crypto ikev2 proposal PROP
+ encryption aes-cbc-256
+ integrity sha256
+ group 14
+crypto ikev2 policy POL
+ proposal PROP
+crypto ikev2 keyring KR
+ peer SPOKE
+  address 192.0.2.1
+  pre-shared-key S3cret
+crypto ikev2 profile PROF
+ match identity remote address 192.0.2.1 255.255.255.255
+ authentication remote pre-share
+ authentication local pre-share
+ keyring local KR
+ dpd 10 3 periodic
+crypto ipsec security-association replay window-size 1024
+crypto ipsec transform-set TS esp-aes 256 esp-sha256-hmac
+ mode tunnel
+crypto ipsec profile IPP
+ set transform-set TS
+ set pfs group14
+ set ikev2-profile PROF
+crypto map CM 10 ipsec-isakmp
+ description to branch
+ set peer 192.0.2.1
+ set transform-set TS
+ set security-association lifetime seconds 3600
+ match address VPN
+ reverse-route
+interface Tunnel0
+ ip address 10.255.0.1 255.255.255.0
+ no ip redirects
+ ip mtu 1400
+ ip nhrp authentication S3cret
+ ip nhrp map multicast dynamic
+ ip nhrp map 10.255.0.1 192.0.2.1
+ ip nhrp network-id 1
+ ip nhrp nhs 10.255.0.1
+ ip nhrp holdtime 300
+ ip nhrp redirect
+ ip nhrp shortcut
+ ip tcp adjust-mss 1360
+ tunnel source GigabitEthernet0/0
+ tunnel mode gre multipoint
+ tunnel key 1
+ tunnel protection ipsec profile IPP
+interface GigabitEthernet0/0
+ description uplink
+ ip address 192.0.2.2 255.255.255.0
+ ip address 192.0.2.3 255.255.255.0 secondary
+ ip access-group OUTSIDE in
+ ip nat outside
+ ip nat inside
+ ip virtual-reassembly in
+ ip helper-address 10.1.1.1
+ ip flow ingress
+ ip flow monitor FM input
+ ip policy route-map PBR
+ ip ospf 1 area 0
+ ip ospf cost 10
+ ip ospf priority 0
+ ip ospf network point-to-point
+ ip ospf message-digest-key 1 md5 7 0701
+ ip ospf authentication message-digest
+ ip ospf authentication key-chain K
+ ip ospf hello-interval 5
+ ip ospf dead-interval minimal hello-multiplier 4
+ ip ospf bfd
+ ip ospf mtu-ignore
+ ip pim sparse-mode
+ ip pim dr-priority 10
+ ip igmp version 3
+ ip igmp snooping tcn flood
+ ip verify unicast source reachable-via rx
+ ip summary-address eigrp 100 10.0.0.0 255.0.0.0
+ ip hello-interval eigrp 100 5
+ ip authentication mode eigrp 100 md5
+ ip nbar protocol-discovery
+ ip route-cache same-interface
+ ip proxy-arp
+ no ip unreachables
+ no ip address
+ no ip route-cache
+ ip verify source
+ ip verify source port-security
+ ip dhcp snooping limit rate 15
+ ip dhcp snooping trust
+ ip dhcp relay information trusted
+ ip dhcp client client-id hex 1234
+ ip arp inspection trust
+ ip arp inspection limit rate 100
+ ipv6 address 2001:db8::1/64
+ ipv6 address FE80::1 link-local
+ ipv6 enable
+ ipv6 nd ra suppress all
+ ipv6 nd other-config-flag
+ ipv6 ospf 1 area 0
+ ipv6 traffic-filter V6 in
+ ipv6 dhcp relay destination 2001:db8::1
+ standby version 2
+ standby 10 ip 10.0.0.1
+ standby 10 priority 110
+ standby 10 preempt delay minimum 60
+ standby 10 authentication md5 key-string 7 0701
+ standby 10 track 1 decrement 20
+ standby 10 timers msec 250 msec 750
+ vrrp 1 ip 10.0.0.1
+ vrrp 1 priority 110
+ glbp 1 load-balancing host-dependent
+ zone-member security INSIDE
+ crypto map CM
+ duplex auto
+ speed auto
+ media-type rj45
+ negotiation auto
+ mpls ip
+ mpls label protocol ldp
+ mpls mtu 1508
+ bfd interval 50 min_rx 50 multiplier 3
+ no mop enabled
+ no cdp enable
+ cdp enable
+ no lldp transmit
+ no keepalive
+ carrier-delay msec 0
+ load-interval 30
+ bandwidth 10000
+ delay 10
+ logging event link-status
+ logging event trunk-status
+ no logging event link-status
+ snmp trap link-status permit duplicates
+ no snmp trap link-status
+ service-policy output QOS
+ service-policy type control subscriber DOT1X
+ vrf forwarding CUST
+ ip vrf forwarding RED
+ encapsulation dot1Q 10 native
+ pppoe enable group global
+ pppoe-client dial-pool-number 1
+ ppp authentication chap callin
+ ppp chap hostname u
+ dialer pool 1
+ dialer-group 1
+ dialer idle-timeout 0
+ ip nat enable
+ no switchport
+ switchport
+ switchport access vlan 10
+ switchport mode access
+ switchport mode private-vlan host
+ switchport private-vlan host-association 100 101
+ switchport private-vlan mapping 100 101
+ switchport voice vlan 20
+ switchport voice vlan dot1p
+ switchport trunk encapsulation dot1q
+ switchport trunk native vlan 99
+ switchport trunk allowed vlan 10,20,30-40
+ switchport trunk allowed vlan add 50
+ switchport trunk pruning vlan none
+ switchport nonegotiate
+ switchport port-security maximum 2
+ switchport port-security maximum 1 vlan access
+ switchport port-security violation restrict
+ switchport port-security mac-address sticky
+ switchport port-security mac-address sticky 0011.2233.4455 vlan access
+ switchport port-security aging time 2
+ switchport port-security aging type inactivity
+ switchport port-security
+ switchport protected
+ switchport block unicast
+ switchport backup interface Gi0/2 preemption mode forced
+ srr-queue bandwidth share 1 30 35 5
+ srr-queue bandwidth shape 10 0 0 0
+ queue-set 2
+ priority-queue out
+ mls qos trust dscp
+ mls qos trust cos
+ mls qos trust device cisco-phone
+ mls qos cos 5
+ auto qos voip cisco-phone
+ auto qos trust dscp
+ authentication control-direction in
+ authentication event fail action next-method
+ authentication event server dead action authorize vlan 10
+ authentication event server dead action authorize voice
+ authentication event server alive action reinitialize
+ authentication host-mode multi-auth
+ authentication open
+ authentication order mab dot1x
+ authentication priority dot1x mab
+ authentication port-control auto
+ authentication periodic
+ authentication timer reauthenticate server
+ authentication violation restrict
+ access-session port-control auto
+ mab
+ mab eap
+ dot1x pae authenticator
+ dot1x timeout tx-period 10
+ device-tracking attach-policy IPDT
+ ip device tracking maximum 10
+ macro description cisco-phone
+ storm-control broadcast level 1.00
+ storm-control broadcast level pps 1k
+ storm-control action shutdown
+ spanning-tree portfast
+ spanning-tree portfast edge
+ spanning-tree portfast trunk
+ spanning-tree portfast edge trunk
+ spanning-tree bpduguard enable
+ spanning-tree bpdufilter enable
+ spanning-tree guard root
+ spanning-tree link-type point-to-point
+ spanning-tree cost 10
+ spanning-tree port-priority 64
+ spanning-tree vlan 10 cost 100
+ spanning-tree vlan 10 port-priority 64
+ spanning-tree mst 1 cost 100
+ channel-group 1 mode active
+ channel-protocol lacp
+ lacp rate fast
+ lacp port-priority 100
+ udld port aggressive
+ power inline never
+ power inline static max 15400
+ power inline consumption 7000
+ power inline port priority high
+ flowcontrol receive desired
+ cts manual
+ mdix auto
+ l2protocol-tunnel cdp
+ hold-queue 300 in
+ nmsp attachment suppress
+ stackwise-virtual link 1
+ ip mroute-cache
+ no shutdown
+ shutdown
+ arp timeout 300
+ mac-address 0011.2233.4455
+ peer default ip address pool VPN
+ tx-ring-limit 10
+ physical-layer async
+ clock rate 2000000
+ frame-relay map ip 10.1.1.1 100 broadcast
+router eigrp 100
+ network 10.0.0.0 0.0.0.255
+ passive-interface default
+ no passive-interface GigabitEthernet0/0
+ eigrp router-id 1.1.1.1
+ eigrp stub connected summary
+ redistribute static route-map S2E
+ no auto-summary
+ variance 2
+router eigrp CORP
+ address-family ipv4 unicast autonomous-system 100
+  af-interface default
+   passive-interface
+   authentication mode hmac-sha-256 S3cret
+   hello-interval 5
+  exit-af-interface
+  topology base
+   redistribute static
+  exit-af-topology
+  network 10.0.0.0
+  eigrp router-id 1.1.1.1
+ exit-address-family
+router ospf 1
+ router-id 1.1.1.1
+ auto-cost reference-bandwidth 100000
+ area 1 stub no-summary
+ area 1 nssa default-information-originate
+ area 0 authentication message-digest
+ area 1 range 10.0.0.0 255.0.0.0
+ area 1 virtual-link 2.2.2.2
+ timers throttle spf 50 100 5000
+ timers throttle lsa 10 100 5000
+ passive-interface default
+ no passive-interface Vlan99
+ network 10.0.0.0 0.0.0.255 area 0
+ default-information originate always metric 10
+ redistribute connected subnets
+ redistribute static subnets route-map S2O
+ log-adjacency-changes detail
+ bfd all-interfaces
+ nsf ietf
+ max-metric router-lsa on-startup 300
+ distribute-list prefix PL in
+ distance ospf external 115
+ ispf
+ mpls ldp autoconfig
+router ospf 2 vrf CUST
+ capability vrf-lite
+router bgp 65000
+ bgp router-id 1.1.1.1
+ bgp log-neighbor-changes
+ bgp bestpath as-path multipath-relax
+ bgp graceful-restart
+ bgp listen range 10.0.0.0/24 peer-group SPOKES
+ no bgp default ipv4-unicast
+ no synchronization
+ neighbor SPOKES peer-group
+ neighbor SPOKES remote-as 65001
+ neighbor 10.1.1.1 remote-as 65001
+ neighbor 10.1.1.1 description ISP
+ neighbor 10.1.1.1 password 7 0701
+ neighbor 10.1.1.1 update-source Loopback0
+ neighbor 10.1.1.1 ebgp-multihop 2
+ neighbor 10.1.1.1 fall-over bfd
+ neighbor 10.1.1.1 timers 10 30
+ neighbor 10.1.1.1 peer-group SPOKES
+ maximum-paths 2
+ maximum-paths ibgp 2
+ address-family ipv4
+  network 10.0.0.0 mask 255.255.255.0
+  network 10.0.0.0
+  aggregate-address 10.0.0.0 255.0.0.0 summary-only
+  redistribute connected
+  neighbor 10.1.1.1 activate
+  neighbor 10.1.1.1 send-community both
+  neighbor 10.1.1.1 route-map IN in
+  neighbor 10.1.1.1 prefix-list PL out
+  neighbor 10.1.1.1 soft-reconfiguration inbound
+  neighbor 10.1.1.1 next-hop-self
+  neighbor 10.1.1.1 maximum-prefix 100 80 warning-only
+  neighbor 10.1.1.1 route-reflector-client
+  neighbor 10.1.1.1 allowas-in 1
+  neighbor 10.1.1.1 default-originate
+  neighbor 10.1.1.1 filter-list 1 out
+  neighbor 10.1.1.1 advertisement-interval 0
+ exit-address-family
+ address-family vpnv4
+  neighbor 10.1.1.1 activate
+  neighbor 10.1.1.1 send-community extended
+ exit-address-family
+ address-family ipv4 vrf CUST
+  redistribute ospf 2 match internal external 1 external 2
+  default-information originate
+ exit-address-family
+router rip
+ version 2
+ network 10.0.0.0
+ timers basic 5 15 15 30
+router isis CORE
+ net 49.0001.0000.0000.0001.00
+ is-type level-2-only
+ metric-style wide
+ip local pool VPN 10.9.0.1 10.9.0.100
+ip forward-protocol nd
+ip forward-protocol udp 9
+ip http server
+ip http authentication local
+ip http secure-server
+ip http client source-interface Vlan99
+ip http access-class 10
+ip http access-class ipv4 10
+ip http timeout-policy idle 60 life 86400 requests 10000
+ip pim rp-address 10.0.0.1
+ip multicast-routing distributed
+ip igmp snooping querier
+ip ftp source-interface Loopback0
+ip tftp source-interface Loopback0
+ip tacacs source-interface Loopback0
+ip radius source-interface Vlan99
+ip radius source-interface Vlan99 vrf MGMT
+ip flow-export version 9
+ip flow-export destination 10.1.1.1 2055
+ip flow-export source Loopback0
+ip flow-cache timeout active 1
+ip flow-top-talkers
+ top 10
+ sort-by bytes
+ip sla 1
+ icmp-echo 8.8.8.8 source-interface GigabitEthernet0/0
+ threshold 500
+ timeout 1000
+ frequency 10
+ip sla 2
+ udp-jitter 10.1.1.1 16384 codec g711ulaw
+ tos 184
+ tag VOICE
+ip sla schedule 1 life forever start-time now
+ip sla responder
+ip nat translation timeout 300
+ip nat pool P 1.1.1.1 1.1.1.5 netmask 255.255.255.0
+ip nat pool P 1.1.1.1 1.1.1.5 prefix-length 24
+ip nat inside source list NAT interface GigabitEthernet0/0 overload
+ip nat inside source route-map RM interface GigabitEthernet0/0 overload
+ip nat inside source static 10.0.0.5 1.1.1.5
+ip nat inside source static tcp 10.0.0.5 80 1.1.1.5 80 extendable
+ip nat inside source static tcp 10.0.0.5 80 interface GigabitEthernet0/0 80
+ip nat inside source list NAT pool P overload
+ip default-gateway 10.0.0.1
+ip route 0.0.0.0 0.0.0.0 10.0.0.1
+ip route 0.0.0.0 0.0.0.0 GigabitEthernet0/0 192.0.2.1 track 1
+ip route 0.0.0.0 0.0.0.0 192.0.2.1 250 name backup
+ip route 10.0.0.0 255.0.0.0 10.1.1.1 permanent
+ip route 10.0.0.0 255.0.0.0 10.1.1.1 tag 10
+ip route vrf MGMT 0.0.0.0 0.0.0.0 10.0.99.1
+ip route vrf MGMT 0.0.0.0 0.0.0.0 10.0.99.1 global
+ip route vrf MGMT 0.0.0.0/0 10.0.99.1
+ip bgp-community new-format
+ip as-path access-list 1 permit ^$
+ip community-list standard CL permit 65000:1
+ip community-list expanded CL permit 65000:.*
+ip prefix-list PL seq 5 permit 10.0.0.0/8 le 24
+ip prefix-list PL description x
+ip access-list standard SNMP
+ permit 10.0.0.0 0.0.0.255
+ deny any log
+ip access-list extended OUTSIDE
+ permit tcp any host 10.0.0.1 eq www 443
+ permit tcp any any established
+ permit udp any eq bootps any eq bootpc
+ permit udp any any range 16384 32767
+ permit icmp any any echo-reply
+ permit icmp any any packet-too-big
+ permit esp any any
+ permit object-group WEB any any
+ deny ip any any log-input
+ remark allow web
+ evaluate REFL
+ip radius source-interface Loopback0
+ipv6 route ::/0 2001:db8::1
+ipv6 router ospf 1
+ router-id 1.1.1.1
+ipv6 access-list V6
+ permit tcp any any eq 443
+ permit icmp any any nd-na
+ sequence 10 permit ipv6 any any
+ deny ipv6 any any log
+ipv6 prefix-list P6 seq 5 permit ::/0
+logging trap informational
+logging trap notifications
+logging source-interface Vlan99
+logging host 10.1.1.1
+logging host 10.1.1.1 vrf MGMT
+logging host 10.1.1.1 transport udp port 1514
+logging buffered 64000 informational
+logging console critical
+no logging console
+logging monitor informational
+logging facility local6
+logging origin-id hostname
+logging userinfo
+logging 10.1.1.1
+access-list 10 permit 10.0.0.0 0.0.0.255
+access-list 10 remark admins
+access-list 101 permit tcp 10.0.0.0 0.0.0.255 any eq telnet
+access-list 101 permit ip host 10.1.1.1 any
+access-list 101 deny tcp any any syn
+dialer-list 1 protocol ip permit
+route-map PBR permit 10
+ match ip address 101
+ match ip address prefix-list PL
+ match interface GigabitEthernet0/0
+ match tag 10
+ match as-path 1
+ match community CL
+ set ip next-hop 10.1.1.1
+ set ip next-hop verify-availability 10.1.1.1 10 track 1
+ set local-preference 200
+ set metric 10
+ set metric-type type-1
+ set as-path prepend 65000 65000
+ set community 65000:1 additive
+ set community no-export
+ set origin igp
+ set weight 100
+ set tag 10
+ set interface Null0
+ continue 20
+snmp-server group V3 v3 priv read VIEW write VIEW access SNMP
+snmp-server view VIEW iso included
+snmp-server community S3cret RO SNMP
+snmp-server community S3cret RW 10
+snmp-server community S3cret view VIEW RO SNMP
+snmp-server user nms V3 v3 auth sha S3cret priv aes 128 S3cret
+snmp-server trap-source Loopback0
+snmp-server source-interface informs Loopback0
+snmp-server location rack 3
+snmp-server contact noc
+snmp-server chassis-id X
+snmp-server ifindex persist
+snmp-server enable traps snmp authentication linkdown linkup coldstart warmstart
+snmp-server enable traps
+snmp-server enable traps config-copy
+snmp-server enable traps bridge newroot topologychange
+snmp-server enable traps vlancreate
+snmp-server enable traps port-security trap-rate 5
+snmp-server host 10.1.1.1 version 2c S3cret
+snmp-server host 10.1.1.1 vrf MGMT version 2c S3cret
+snmp-server host 10.1.1.1 informs version 3 priv nms
+snmp mib persist cbqos
+tacacs server ISE1
+ address ipv4 10.1.1.1
+ key 7 0701
+ timeout 5
+ single-connection
+tacacs-server host 10.1.1.1
+tacacs-server directed-request
+tacacs-server key 7 0701
+radius server R1
+ address ipv4 10.1.1.1 auth-port 1812 acct-port 1813
+ key 7 0701
+ automate-tester username probe ignore-acct-port idle-time 5
+ pac key 7 0701
+ timeout 5
+ retransmit 3
+radius-server attribute 6 on-for-login-auth
+radius-server attribute 8 include-in-access-req
+radius-server dead-criteria time 5 tries 3
+radius-server deadtime 15
+radius-server host 10.1.1.1 auth-port 1812 acct-port 1813 key 7 0701
+radius-server vsa send authentication
+control-plane
+ service-policy input COPP
+banner motd ^Cx^C
+line con 0
+ exec-timeout 5 0
+ privilege level 15
+ logging synchronous
+ login authentication CON
+ login local
+ no login
+ stopbits 1
+ password 7 0701
+ transport preferred none
+line aux 0
+ no exec
+ transport output none
+line vty 0 4
+ access-class 10 in
+ access-class MGMT in vrf-also
+ transport input ssh
+ transport input telnet ssh
+ transport input all
+ transport output ssh
+ session-timeout 10
+ history size 200
+ length 0
+ authorization exec default
+ accounting commands 15 default
+ exec-timeout 0 0
+ ipv6 access-class V6 in
+ login
+ speed 115200
+monitor session 1 source interface Gi0/1
+monitor session 1 source interface Gi0/1 both
+monitor session 1 source vlan 10 rx
+monitor session 1 destination interface Gi0/2 encapsulation replicate
+monitor session 1 destination remote vlan 999
+monitor session 2 type erspan-source
+ source interface Gi1/0/1
+ destination
+  erspan-id 1
+  ip address 10.1.1.1
+  origin ip address 10.1.1.2
+mac address-table aging-time 600
+mac address-table notification change
+mac address-table static 0011.2233.4455 vlan 10 interface GigabitEthernet0/1
+mac access-list extended MACS
+ permit any any
+ permit host 0011.2233.4455 any
+ntp authentication-key 1 md5 0701 7
+ntp authenticate
+ntp trusted-key 1
+ntp source Vlan99
+ntp access-group peer 10
+ntp access-group serve-only 10
+ntp server 10.1.1.1 prefer
+ntp server 10.1.1.1 key 1
+ntp server vrf MGMT 10.1.1.1
+ntp server 0.pool.ntp.org
+ntp master 3
+ntp update-calendar
+event manager applet BACKUP
+ event timer cron cron-entry "0 1 * * *"
+ event syslog pattern "LINK-3-UPDOWN"
+ event track 1 state down
+ action 1.0 cli command "enable"
+ action 1.0 syslog msg "x"
+ description nightly
+object-group network SERVERS
+ description x
+ host 10.1.1.1
+ 10.2.0.0 255.255.0.0
+ range 10.1.1.1 10.1.1.9
+ group-object OTHERS
+object-group service WEB
+ tcp eq www
+ tcp source gt 1024 eq 443
+ udp range 1 10
+ icmp echo
+ service-object tcp eq 443
+time-range WORK
+ periodic weekdays 8:00 to 17:00
+ absolute start 00:00 01 January 2027
+flow record FR
+ match ipv4 source address
+ match transport source-port
+ match interface input
+ match flow direction
+ collect counter bytes long
+ collect timestamp absolute first
+flow exporter FE
+ destination 10.1.1.1
+ source Loopback0
+ transport udp 2055
+ export-protocol netflow-v9
+ template data timeout 60
+ option interface-table
+flow monitor FM
+ exporter FE
+ cache timeout active 60
+ record FR
+template PORT
+ switchport mode access
+ dot1x pae authenticator
+parameter-map type webauth global
+ virtual-ip ipv4 192.0.2.1
+zone security INSIDE
+zone-pair security IN-OUT source INSIDE destination OUTSIDE
+ service-policy type inspect PM
+policy-map type inspect PM
+ class type inspect CM
+  inspect
+ class class-default
+  drop log
+class-map type inspect match-any CM
+ match protocol http
+license udi pid C1111-8P sn FGL1
+license boot level network-advantage addon dna-advantage
+license smart transport smart
+diagnostic bootup level minimal
+memory free low-watermark processor 80000
+multilink bundle-name authenticated
+mpls label protocol ldp
+mpls ldp router-id Loopback0 force
+mpls ldp neighbor 10.1.1.1 password S3cret
+call-home
+ contact-email-addr noc@example.net
+ profile "CiscoTAC-1"
+  active
+  destination transport-method http
+username admin privilege 15 secret 9 $9$abc
+username admin privilege 15 password 7 0701
+username oper privilege 5 secret 5 $1$abc
+username ro view READONLY secret 5 $1$abc
+privilege exec level 5 show running-config
+alias exec srb show run | begin
+file prompt quiet
+no service pad
+no service config
+no aaa new-model
+no ip http server
+no ip forward-protocol nd
+no spanning-tree vlan 10
+no vlan 20
+no snmp-server community S3cret
+no logging host 10.1.1.1
+no username bob
+no router ospf 2
+no ip route 10.0.0.0 255.0.0.0 10.1.1.1
+ip explicit-path name P enable
+parser view READONLY
+ secret 5 $1$abc
+ commands exec include show version
+ commands exec include all show interfaces
+sdm prefer lanbase-routing
+platform punt-keepalive disable-kernel-core
+transceiver type all
+ monitoring
+hw-module module 1 shutdown
+security passwords min-length 10
+security authentication failure rate 3 log
+scheduler allocate 20000 1000
+no cdp run
+no lldp run
+voice service voip
+ allow-connections sip to sip
+dial-peer voice 1 voip
+ destination-pattern 9T
+ session protocol sipv2
+ session target ipv4:10.1.1.1
+ codec g711ulaw
+ dtmf-relay rtp-nte
+ no vad
+l2vpn evpn
+ replication-type ingress
+bridge-domain 10
+ member vni 10010
+ethernet evc E1
+bba-group pppoe global
+ virtual-template 1

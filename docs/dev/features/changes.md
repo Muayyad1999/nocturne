@@ -524,6 +524,13 @@ before the answer, which is one `invalid` with
 }
 ```
 
+Which words there are goes by the section a line stands in (`phrases.rs`:
+`acc` is `access` behind `switchport`), then by a list of keywords
+(`abbrev.rs`). A word neither knows is kept and never low risk, and so is one
+in capitals behind words that are not all known: `NAT` in `ip nat inside source
+list NAT` is as likely a list's name. `tests/fixtures/ios-lines.txt` holds
+lines of every kind written out, none of which may be refused.
+
 `full` is there when there is exactly one reading, else `null`. Other reasons
 (a sub-command outside its section, a port that is not there, a marking that
 cannot be checked) are in the same list. `given` and `full` never hold a
