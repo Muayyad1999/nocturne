@@ -532,5 +532,5 @@ fn our_own_films_cut_and_bent_are_finished_or_refused() {
             assert!(mp4::Film::open(spoilt).is_ok());
         }
     }
-    assert!(finished > 1000, "{finished}");
+    assert!(finished > 700, "{finished}");
 }

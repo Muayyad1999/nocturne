@@ -4980,7 +4980,9 @@ mdat  the pictures, then the sound
   and L16 become 16-bit samples with the entry `sowt`: 6 zero bytes, 1, 8 zero
   bytes, channels, 16, 0, 0, rate << 16. It plays everywhere we tried; `ipcm`
   was silent in one engine without an error. A JPEG stream is `mp4v` with an
-  `esds` of object type 0x6C. Opus has no place in it: the clip is made without.
+  `esds` of object type 0x6C, of which a browser plays only the sound
+  (*measured*, Chromium 159): a page shows such a clip picture by picture, as it
+  shows the live stream. Opus has no place in it: the clip is made without.
 * **Finishing**: write a second `moov` at the end, without `mvex`, with
   durations and full tables (`stts`, `stss` for key pictures, `stsc`, `stsz`,
   `co64`: one chunk for each piece and track); sync. Then overwrite `free` with

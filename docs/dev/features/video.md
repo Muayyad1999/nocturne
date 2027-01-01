@@ -21,10 +21,17 @@ Signing in is `nocturne_transport::digest` (`../spec-transport.md`), which HTTP
 uses as well.
 
 **What it was tried with.** ffmpeg 6.1.1 in both directions, and its own test
-camera. **No real camera, recorder or file of one has been seen by this crate.**
-The only words of real ones in its tests are a few answers, descriptions and one
-parameter set that the open project `retina` recorded; each stands there with
-that source, and the licence in `tests/LICENSE-retina.txt`. Where a rule below comes from what devices are
+camera; and Chromium 159 on Linux, once and by hand (1 January 2027): WebCodecs
+gave a picture for each H.264 unit before the next was handed to it, every JPEG
+was drawn, AAC was heard, and a clip of H.264 played to its end and was found at
+any second, as it grew (Media Source) and finished. **It shows no picture of a
+clip made of JPEG, only the sound**, and that Chromium had no decoder for H.265.
+So a page that plays a JPEG clip takes it apart with `mp4::Film` and draws the
+pictures itself, as it does with the live ones. **No real camera, recorder or
+file of one has been seen by this crate.** The only words of real ones in its
+tests are a few answers, descriptions and one parameter set that the open
+project `retina` recorded; each stands there with that source, and the licence
+in `tests/LICENSE-retina.txt`. Where a rule below comes from what devices are
 reported to do, it is a report.
 
 ## Contract
@@ -210,7 +217,8 @@ mdat  the pictures, then the sound
 
 * `offset` counts from the start of the `moof`. Sample entries: `avc1`, `hvc1`;
   a JPEG stream is `mp4v` with an `esds` of object type 0x6C, which ffmpeg
-  reads and QuickTime's own `jpeg` entry would not make a standard MP4. AAC goes
+  reads and no browser shows (above); QuickTime's own `jpeg` entry would not make
+  a standard MP4. AAC goes
   in as it comes (`mp4a`); every other sound becomes samples of 16 bits, `sowt`,
   which plays everywhere we tried, where `ipcm` was silent in one engine. Opus
   cannot be kept (*NotKept*): a clip without it is made.
