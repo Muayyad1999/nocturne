@@ -19,6 +19,11 @@ exactly and may not change), `crates/nocturne-suite/src/lib.rs`,
 * Every backend `Event` is emitted to all windows as `nocturne://event` with
   payload `{ topic, payload, at }`. If the forwarder falls behind the
   broadcast channel, emit `{topic: "events.lagged", payload: {missed}, at}`.
+  A panic while an event is emitted costs that event and not the forwarder:
+  it writes an error to the log, starts again a second later with the same
+  subscription, and sends `events.lagged` for what was lost. The page cannot
+  see for itself that nobody forwards any longer: the channel it listens on
+  stays open.
 * `window.__TAURI_INTERNALS__` is how the UI detects the desktop, and the
   only thing injected that the UI relies on. Two plugins the shell uses for
   itself inject scripts of their own: the dialog plugin replaces
