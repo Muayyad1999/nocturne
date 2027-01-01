@@ -180,7 +180,9 @@ ups), *fills units without using them up* (blank, manager, brush, shelf),
   are one where two names on doors would be. A place also shows those of the
   places above it, marked "of Building B". A text that is replaced or taken away
   is gone for good, which is said before; whatever is removed takes its secrets
-  along, a device deleted from the inventory too. The logins Nocturne uses
+  along, a device deleted from the inventory too. While the vault is locked one
+  cannot be shown, written or moved (`vault_locked`), and a merge that would move
+  one waits for it. The logins Nocturne uses
   itself are not among them: those are under Credentials and never shown.
 
 The `use` of a port or a thing is one of those in the settings, by its id or its
@@ -1439,7 +1441,7 @@ and `worst`, is `ok`, `warn`, `bad`, `quiet` or `unknown`.
 | `places.search` | `{q, kinds?, in?, near?}` → `{hits: [{ref, kind, title, line, tone, place?, matched, offers?}], partial}`; `line` is the answer | s* | narrow | 1 |
 | `places.apply`, `.undo`, `.read` | "One door"; another person's step: `a` | by op, d, d | thing | 1 |
 | `places.set` | `{things: [Ref\|{mac}], to: Ref\|"HQ / Building B"\|{nowhere}, create?, fill_site?, dry_run?, hash?, once?}` → as `apply`, with `made`, `sites_filled`, `behind?` (how many things have a building because of it) | d | thing | 1 |
-| `places.history` | `{ref?, step?, by?, since?, kinds?}` → rows `{step, at, by, title, how, refs, count, undoes?, undone_by?, can_undo, why_not?}`; of one step also `changes`: its rows before and after | s | narrow | 1 |
+| `places.history` | `{ref?, step?, by?, since?, kinds?}` → rows `{step, at, by, title, how, refs, count, undoes?, undone_by?, can_undo, why_not?}`; of one step also `changes`: its rows before and after, 2,000 at most, and `cut?`: how many more | s | narrow | 1 |
 | `places.mine` | `{set?: {favourites?, views?, shows?}}` → the caller's own favourites, saved views, what their screens show, and `recent`, the last places they put something in | s | own | 1 |
 | `places.contacts` | `{q?}` → `[{ref, name, phone?, private?, doors, rev}]`, by name, or a number with any gaps | f | narrow | 1 |
 | `places.forget` | `{ref, what: 'name'\|'notes'\|'sits'\|'field:…'}`: clears the text in the record and in every row of the history; "removed on 25 Dec 2026" stands there instead → `{instead, steps, kept_in?}`: where it still stands, because the audit trail is never rewritten | a | thing | 1 |
@@ -1704,8 +1706,9 @@ computer" and may do all.
   search or an answer to the assistant.
 * **Forgetting**: `places.forget` clears a text in the record and in every row
   of the history ("removed on 25 Dec"); a place's name also in the Sites that
-  were written with it. Sightings, runs and steps have an end
-  of their own in Settings.
+  were written with it. In the database file what a step replaces is
+  overwritten, and the write-ahead log is emptied after it; copies made before
+  keep it. Sightings, runs and steps have an end of their own in Settings.
 * **Assistant**: `where_is` (takes over `locate_host`), `look_up_places` (one
   tool over the starred methods), `propose_records` (`review.suggest`, asks
   first). It writes no record. Its suggestions may only add or fill what is

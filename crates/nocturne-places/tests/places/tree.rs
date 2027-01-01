@@ -437,9 +437,44 @@ async fn records_that_could_not_be_read_at_the_start_are_not_called_none() {
     store
         .with(|conn| conn.execute(&rev("CAST(substr(rev, 2) AS INTEGER)"), []))
         .unwrap();
-    assert_eq!(
-        world.path("Rack 1").await,
-        "Building B / Closet 2A / Rack 1"
-    );
+    assert_eq!(world.path("Rack 1").await, "Building B / Closet 2A");
+    world.app.shutdown();
+}
+
+/// And neither is an inventory that could not be read one without devices.
+#[tokio::test]
+async fn an_inventory_that_could_not_be_read_at_the_start_is_not_called_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = World::at(dir.path()).await;
+    world.campus().await;
+    let id = world.device("SW-1").await;
+    let write = |world: &World, body: &str| {
+        let store = world.app.store();
+        store
+            .with(|conn| conn.execute("UPDATE docs SET body = ?2 WHERE id = ?1", [&id, body]))
+            .unwrap()
+    };
+    let body: String = world
+        .app
+        .store()
+        .with(|conn| {
+            conn.query_row("SELECT body FROM docs WHERE id = ?1", [&id], |row| {
+                row.get(0)
+            })
+        })
+        .unwrap();
+    assert_eq!(write(&world, "{\"id\": 7}"), 1);
+
+    let world = world.restarted(dir.path()).await;
+    for method in ["places.list", "places.of"] {
+        let params = match method {
+            "places.of" => json!({"device_ids": [id]}),
+            _ => json!({}),
+        };
+        world.refused(method, params).await;
+    }
+    write(&world, &body);
+    let list = world.ask("places.list", json!({})).await;
+    assert_eq!(list["without_place"], 1, "{list}");
     world.app.shutdown();
 }
