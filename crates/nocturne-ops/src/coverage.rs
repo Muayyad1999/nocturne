@@ -169,7 +169,9 @@ impl Judged {
         } else if let Some(by) = row.change {
             Some(Verdict::Change(MadeBy {
                 title: by.title.unwrap_or_else(|| "a change of ours".into()),
-                undone: by.state.is_some_and(|state| state != "applied"),
+                // The state of the whole change: one that reached some of its
+                // devices only is still in force on those.
+                undone: by.state.as_deref() == Some("rolled_back"),
                 id: by.id,
             }))
         } else if row.by_hand {
@@ -252,6 +254,13 @@ fn may_have_made(change: &ChangeSummary, version: &ConfigChange) -> bool {
             .is_none_or(|previous| change.updated_at >= previous.saturating_sub(SLACK_MS))
 }
 
+/// Whether a device has back what it had before a change. Only these two say
+/// so: one that failed, or whose way back failed too, has left its lines
+/// there, and "it was taken back" would send whoever reads it away from them.
+fn is_taken_back(state: &str) -> bool {
+    matches!(state, "rolled_back" | "guard_fired")
+}
+
 /// The verdict on one version, from the changes that were read. `undecided`
 /// is what could not be read; it only matters when nothing else settles it.
 fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<String>) -> Verdict {
@@ -279,7 +288,7 @@ fn decide(version: &ConfigChange, changes: &[&ChangeDetail], undecided: Option<S
                     return Verdict::Change(MadeBy {
                         id: change.id.clone(),
                         title: change.title.clone(),
-                        undone: result.state != "applied",
+                        undone: is_taken_back(&result.state),
                     });
                 }
             }
@@ -451,6 +460,26 @@ mod tests {
                 undone: true,
             })
         );
+    }
+
+    #[test]
+    fn a_change_whose_way_back_failed_is_not_called_taken_back() {
+        for (state, taken_back) in [
+            ("rolled_back", true),
+            ("guard_fired", true),
+            ("rollback_failed", false),
+            ("failed", false),
+            ("applying", false),
+        ] {
+            let stuck = change(
+                "Shut Gi0/3",
+                json!({"state": state, "before_version_id": 10, "after_version_id": 12}),
+            );
+            let Verdict::Change(made_by) = verdict(&version(12, 10, 1_600_000), &stuck) else {
+                panic!("{state}: the version is that change's work");
+            };
+            assert_eq!(made_by.undone, taken_back, "{state}");
+        }
     }
 
     #[test]

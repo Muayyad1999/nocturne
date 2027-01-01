@@ -312,6 +312,12 @@ async fn the_trail_says_that_a_line_was_written_and_not_what_it_said() {
             "Sara wrote a line in the shift log",
         ]
     );
+    // Who took it out was not asked; who wrote it is known.
+    let removed = &audit["entries"][0]["detail"];
+    assert_eq!(
+        (&removed["written_by"], &removed["by"]),
+        (&json!("Sara"), &Value::Null)
+    );
     assert!(
         !audit.to_string().contains("4711"),
         "a line can be taken back, and the trail cannot"
