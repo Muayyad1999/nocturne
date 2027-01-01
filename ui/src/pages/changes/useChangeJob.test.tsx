@@ -16,7 +16,7 @@ import { RpcError } from '@/api/errors';
 import { createQueryClient } from '@/api/queryClient';
 import type { Change } from '@/api/types/changes';
 import { useToasts } from '@/design/Toast/toasts';
-import { reportOutcome, useChangeJob, type ChangeJob } from './useChangeJob';
+import { describeOutcome, reportOutcome, useChangeJob, type ChangeJob } from './useChangeJob';
 
 const backend = vi.hoisted(() => ({
   job: { id: 'job1', state: 'running' } as Record<string, unknown>,
@@ -56,9 +56,9 @@ const heard: Change[] = [];
 function Screen({ announce }: { announce: boolean }) {
   path = useLocation().pathname;
   job = useChangeJob('changes.apply', 'c1', {
-    onFinished: (change, open) => {
+    onFinished: (change, _job, open) => {
       heard.push(change);
-      if (announce) reportOutcome(change, open);
+      if (announce) reportOutcome(describeOutcome(change), { change, open });
     },
   });
   return null;

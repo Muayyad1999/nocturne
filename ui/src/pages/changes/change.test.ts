@@ -9,6 +9,7 @@ import {
   isFinished,
   linkedFrom,
   openUndo,
+  planRefusal,
   predictedLines,
   rollbackCandidates,
   sendingWords,
@@ -59,6 +60,59 @@ describe('stepper', () => {
     expect(rows[1]).toMatchObject({ name: 'apply', status: 'failed' });
     expect(rows[2]).toMatchObject({ name: 'rollback', status: 'running' });
     expect(rows).toHaveLength(3);
+  });
+
+  it('announces no rollback where nothing was sent, where one has reported, or where none follows', () => {
+    const added = (...entries: [string, boolean][]) =>
+      stepper(result('applying', ...entries), { guard: true })
+        .slice(entries.length)
+        .map((row) => row.name);
+    expect(added(['connect', false])).toEqual([]);
+    expect(added(['connect', true], ['drift check', false])).toEqual([]);
+    expect(added(['backup', true], ['record', false])).toEqual([]);
+    expect(added(['apply', true], ['verify', false], ['rollback', true])).toEqual([]);
+    // A switch that will not be cancelled takes the change away again: nothing is saved then.
+    expect(added(['verify', true], ['disarm guard', false])).toEqual([]);
+    expect(added(['apply', false], ['reconnect', false], ['guard', true])).toEqual([]);
+    // This one stops nothing: the change goes on without it.
+    expect(added(['drift check', true], ['snapshot', false])[0]).toBe('backup');
+  });
+
+  it('announces nothing more of a device that is left as it is, while it is looked at once more', () => {
+    const before: [string, boolean][] = [['connect', true], ['drift check', true], ['backup', true]];
+    for (const after of [
+      [['apply', false]],
+      [['apply', true], ['verify', false]],
+      [['apply', false], ['way back', false]],
+      [['apply', false], ['way back', false], ['guard', true]],
+    ] as [string, boolean][][]) {
+      const steps = [...before, ...after];
+      const rows = stepper(result('applying', ...steps), { guard: true, noWayBack: true });
+      expect(rows.map((row) => row.name)).toEqual(steps.map(([name]) => name));
+    }
+    // The engine's word is enough where the plan says nothing of it.
+    const told = stepper(result('applying', ...before, ['verify', false], ['way back', false]), {});
+    expect(told.at(-1)).toMatchObject({ name: 'way back', status: 'failed' });
+    // As long as nothing has failed it goes on like any other.
+    const rows = stepper(result('applying', ...before), { noWayBack: true });
+    expect(rows.find((row) => row.status === 'running')?.name).toBe('apply');
+  });
+
+  it('does not promise to save a change that does not save itself', () => {
+    const rows = stepper(result('applying', ['apply', true]), { save: false });
+    expect(rows.map((row) => row.name)).toEqual(['apply', 'verify', 'final backup']);
+  });
+
+  it('never shows as still to come what lies before the last step reported', () => {
+    // The log of a job keeps its beginning and its end, so a slow device among many can lose its first lines.
+    const rows = stepper(result('applying', ['backup', true]), {});
+    expect(rows.map((row) => `${row.name}:${row.status}`)).toEqual([
+      'backup:done',
+      'apply:running',
+      'verify:waiting',
+      'save:waiting',
+      'final backup:waiting',
+    ]);
   });
 
   it('goes on to the change when the snapshot before it could not read everything', () => {
@@ -150,7 +204,14 @@ describe('sendingWords', () => {
   it('says that commands were sent only where the device answered them', () => {
     const sent = [{ command: 'x', output: '', elapsed_ms: 1 }];
     expect(sendingWords(undefined).title).toBe('What will be sent');
-    expect(sendingWords(result('applying', ['connect', true])).title).toBe('What will be sent');
+    expect(sendingWords(result('pending')).title).toBe('What will be sent');
+    // The engine writes the lines and their answers down when it is done with the device.
+    expect(sendingWords(result('applying', ['apply', true])).title).toBe('What is sent');
+    expect(sendingWords(result('applying', ['apply', true]), true).title).toBe('What is sent');
+    // Nor does either promise a roll back where nothing is worked out for the device.
+    for (const state of ['pending', 'applying'] as const) {
+      expect(sendingWords(result(state), true).caption).not.toMatch(/configuration mode|rolled back/);
+    }
     expect(sendingWords({ ...result('applied', ['apply', true]), sent }).title).toBe(
       'What was sent',
     );
@@ -325,6 +386,30 @@ describe('the link between a change and its undo', () => {
     expect(openUndo({ status: 'missing' })).toBe(false);
     // Until the undo has been read, the button waits too.
     expect(openUndo({ status: 'loading' })).toBe(true);
+  });
+});
+
+describe('why a planning came to nothing', () => {
+  const PLAN = { plan_hash: 'a1' } as Plan;
+  const target = (plan?: Plan) => ({ device_id: 'a', intent: { type: 'lines', lines: [] }, plan }) as Change['targets'][number];
+  const failed = (error: string) => ({ kind: 'changes.plan', state: 'failed', error }) as const;
+
+  it('is the job’s own reason, without a count that says nothing for one device', () => {
+    const job = failed('1 of 1 devices could not be planned: an armed revert was left behind');
+    expect(planRefusal({ targets: [target()] }, job)).toBe('an armed revert was left behind');
+  });
+
+  it('keeps the count where there are more devices than the one it names', () => {
+    const job = failed('1 of 2 devices could not be planned: CORE-1 did not answer');
+    expect(planRefusal({ targets: [target(PLAN), target()] }, job)).toBe(job.error);
+  });
+
+  it('is not told of a change that has its plans, nor by a job that did not fail or did not plan', () => {
+    const job = failed('1 of 1 devices could not be planned: no answer');
+    expect(planRefusal({ targets: [target(PLAN)] }, job)).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, undefined)).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, { ...job, state: 'running' })).toBeUndefined();
+    expect(planRefusal({ targets: [target()] }, { ...job, kind: 'changes.apply' })).toBeUndefined();
   });
 });
 

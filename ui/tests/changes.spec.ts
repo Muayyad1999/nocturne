@@ -17,6 +17,7 @@
 
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,7 +25,7 @@ import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { openApp, pageLoaded, watchConsole } from './support/app';
 import { startBackend, type Backend } from './support/backend';
-import { rpcFor, type Rpc } from './support/seed';
+import { rpcFor, seedCredential, type Rpc } from './support/seed';
 
 const run = promisify(execFile);
 const UI_DIR = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -459,6 +460,73 @@ test.describe('applying', () => {
     expect(console.messages).toEqual([]);
   });
 
+  test('shows each step as it happens, to a page that is opened in the middle too', async ({
+    page,
+    request,
+  }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    const device = await startLab(rpc, 'Midway');
+    // Afterwards the switch has to reach an address on its own network that
+    // nobody has, and waits ten seconds of the lab's time for it. The change
+    // does not save itself, so no such step may be announced.
+    const id = await planned(
+      rpc,
+      'Give the switch an address',
+      device,
+      ['interface Loopback0', 'ip address 10.9.0.1 255.255.255.0', 'exit'],
+      { options: { save: false, verify: { pings: ['10.9.0.77'] } } },
+    );
+    await openApp(page, `/changes/${id}`, { backend });
+    await page.getByRole('checkbox', { name: 'I have reviewed the plans' }).check();
+    await page.getByRole('button', { name: /Approve & apply to 1 device/ }).click();
+
+    // A paused lab has no time, so the change stays where it is for as long as is needed.
+    await expect
+      .poll(
+        async () => {
+          const { job_id } = await rpc<{ job_id: string | null }>('changes.get', { id });
+          if (!job_id) return '';
+          return (await rpc<{ log: { message: string }[] }>('jobs.get', { id: job_id })).log.at(-1)?.message;
+        },
+        { timeout: 60_000, intervals: [100] },
+      )
+      .toContain('apply — ');
+    await rpc('labs.speed', { id: running, speed: 0 });
+
+    const rows = cards(page).first().getByTestId('apply-step');
+    const status = () => rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-status')));
+    /** The name of each step and what was said of it, without the time. */
+    const said = () =>
+      rows.evaluateAll((nodes) => nodes.map((node) => [...node.children].slice(1, 3).map((part) => part.textContent)));
+    const inTheMiddle = async () => {
+      await expect
+        .poll(status)
+        .toEqual(['done', 'done', 'done', 'done', 'done', 'running', 'waiting']);
+      await expect(rows.nth(5)).toContainText('Verify');
+      await expect(rows.nth(6)).toContainText('Backup afterwards');
+      await expect(page.getByRole('region', { name: 'Applying' })).toBeVisible();
+      await expect(cards(page).first()).toContainText('answered is shown here once it is done with.');
+      return (await said()).slice(0, 5);
+    };
+    const whileOpen = await inTheMiddle();
+    expect(whileOpen[4]).toEqual(['Send', '3 commands accepted']);
+    await page.reload();
+    await pageLoaded(page);
+    expect(await inTheMiddle()).toEqual(whileOpen);
+
+    // Nobody answers the ping, so the change is taken back. What was told on
+    // the way is what the engine then has on record.
+    await rpc('labs.speed', { id: running, speed: 16 });
+    await expect(page.getByText('Rolled back', { exact: true }).first()).toBeVisible({ timeout: 60_000 });
+    await expect.poll(status).toEqual(['done', 'done', 'done', 'done', 'done', 'failed', 'done']);
+    const { targets } = await rpc<{ targets: { result: { steps: { detail: string }[] } }[] }>('changes.get', { id });
+    expect((await said()).map(([, detail]) => detail)).toEqual(targets[0]?.result.steps.map((step) => step.detail));
+    expect((await said()).slice(0, 5)).toEqual(whileOpen);
+    await expect(rows.nth(5)).toContainText('ping 10.9.0.77: 0% of the packets came back');
+    expect(console.messages).toEqual([]);
+  });
+
   test('is refused by the engine when the device drifted, in the engine’s own words', async ({
     page,
     request,
@@ -510,6 +578,52 @@ test.describe('applying', () => {
     expect(after).toContain('description eight');
 
     expect(console.messages).toEqual([]);
+  });
+});
+
+test.describe('a planning that is stopped', () => {
+  test('leaves the change without a plan, and is not told as a failure', async ({ page, request }) => {
+    const console = watchConsole(page);
+    const rpc = rpcFor(request, backend);
+    // Something takes the call and then says nothing: the engine waits for it
+    // to begin, for as long as it takes to stop the planning.
+    const silent: Server = createServer(() => undefined);
+    const calls = new Set<Socket>();
+    silent.on('connection', (socket) => {
+      calls.add(socket);
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>((ready) => silent.listen(0, '127.0.0.1', ready));
+    try {
+      const device = await rpc<{ id: string }>('devices.create', {
+        name: 'silent-sw-1',
+        address: '127.0.0.1',
+        port: (silent.address() as AddressInfo).port,
+        profile: 'cisco_ios',
+        credential_id: await seedCredential(rpc, 'For the silent switch'),
+      });
+      const { id } = await rpc<{ id: string }>('changes.create', {
+        title: 'Nobody answers',
+        targets: [{ device_id: device.id, intent: { type: 'lines', lines: ['ntp server 192.0.2.1'] } }],
+      });
+      await openApp(page, `/changes/${id}`, { backend });
+      await page.getByRole('button', { name: 'Plan', exact: true }).click();
+      const planning = page.getByRole('region', { name: 'Planning', exact: true });
+      await expect(planning).toBeVisible();
+      await expect.poll(() => calls.size, { timeout: 30_000 }).toBeGreaterThan(0);
+      await planning.getByRole('button', { name: 'Cancel' }).click();
+
+      const toasts = page.getByRole('region', { name: /Notifications/ });
+      await expect(toasts).toContainText('Planning was stopped');
+      await expect(toasts).toContainText('1 device has no plan now.');
+      await expect(toasts).not.toContainText('could not be planned');
+      await expect(planning).toHaveCount(0);
+      await expect(page.getByText('Nothing has been worked out yet.')).toBeVisible();
+      expect(console.messages).toEqual([]);
+    } finally {
+      for (const socket of calls) socket.destroy();
+      await new Promise((closed) => silent.close(closed));
+    }
   });
 });
 

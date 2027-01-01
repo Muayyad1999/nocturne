@@ -1,9 +1,9 @@
 # Changes screen — working notes
 
-Author: screens-changes slice.
+Author: screens-changes slice; `radio/` by the radio links work.
 Owned paths: `ui/src/pages/changes/`, `ui/tests/changes.spec.ts`,
-`ui/tests/changes.shots.ts`. `ui/src/api/types/changes.ts` was already written
-by the backend's author and is complete; nothing here needed to change it.
+`ui/tests/changes.shots.ts`, `ui/tests/changes-radio.*`. The shapes of the
+engine's answers are in `ui/src/api/types/changes.ts`.
 
 ## Shape
 
@@ -22,18 +22,24 @@ LinesEditor.tsx    the CodeMirror box (line numbers, nothing clever)
 NewChange.tsx      the three-step wizard: devices → what to do → review and plan
 TemplatePicker.tsx `templates.*`, when a build has them (this one does not)
 change.ts          states, tones, words, the stepper          (unit tested)
+live.ts            the steps of a device that is being worked on (unit tested)
 approval.ts        the approval gate and the hash binding     (unit tested)
 useChangeJob.ts    following a plan or an apply to the end
-methods.ts         `app.methods`, to leave out what a build cannot do
+radio/             a radio change: its own card, order and words, and the
+                   reverts still armed (see "Radio changes")
 ```
 
 Methods used: `changes.list`, `changes.get`, `changes.create`, `changes.plan`,
 `changes.preview`, `changes.approve`, `changes.unapprove`, `changes.apply`,
 `changes.rollback`, `changes.cancel`, `changes.delete`; `jobs.get`,
-`jobs.cancel`; `devices.list`; `audit.list`; `app.methods`; and
-`templates.list` / `templates.render` only where they exist.
+`jobs.cancel`; `devices.list`; `audit.list`; `app.methods`;
+`templates.list` / `templates.render` only where they exist; and for a radio
+change `changes.guards`, `changes.guards.check`, `changes.proofs`,
+`changes.reach` (each only where it exists), `profiles.list` and the
+`changes` section of `settings.get`.
 Events: `changes.changed`, `changes.progress`, `jobs.changed`,
-`devices.changed`, `audit.appended`.
+`devices.changed`, `audit.appended`; for a radio change also
+`settings.changed`.
 
 ## Decisions
 
@@ -56,9 +62,8 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
   come from the engine and are shown as it gives them: the
   `no_dead_man_switch` hit (the callout above the commands, and the reason
   the name has to be typed), `plan.no_way_back` (there is no undo to show, and
-  why), and the state `left_as_is` with `result.difference`. A check with
-  `not_run` is neither ticked green nor crossed: it has its own mark, and
-  every sentence that used to say "checked" says what was not. `stateSentence`
+  why), and the state `left_as_is` with `result.difference`. Where a check has
+  `not_run`, every sentence that used to say "checked" says what was not. `stateSentence`
   and `ifItFails` in `change.ts` choose the words (unit tested); no component
   makes up its own.
 
@@ -111,11 +116,122 @@ Events: `changes.changed`, `changes.progress`, `jobs.changed`,
 * **History comes from `audit.list`.** The audit `text` filter matches only
   the message and the source, not the body, so the page reads the `changes.`
   sources and filters on `body.change_id` in the browser.
+* **The steps of a running device come from the log of the job.** The engine
+  writes a device's result into the change just before the device may be changed
+  (`applying`, with the steps up to there: what is left to go by if Nocturne is
+  closed in the middle) and when it is done with it. `changes.progress`
+  tells each step to a page that is open, and nothing to one that is opened
+  later or was reloaded. The job's log has them all, so `live.ts` puts those the
+  change does not hold into the change the page draws, and the steps look the same before and after
+  the engine has written them down (`tests/changes.spec.ts` holds a real one in
+  the middle and compares). A record that says `applying` is therefore never
+  taken for the whole of what was done. While a device is worked on, what
+  each line answered is not known yet, and the card says so.
+* **How a change ended is told only from a read made after its job ended.** The
+  engine marks the change and then ends the job, and the page asks for both at
+  the same moment: where the job's answer came first, a change that had gone
+  well was reported as one that "did not finish". `useReadAfter` reads the
+  change once more, and again every two seconds while it cannot be read.
+* **No step is said to come next where there may have been more than are
+  shown.** The job can be gone or unreadable, and a long log loses lines from
+  its middle, which can be the rest of one device of many (`underwayOn`). The
+  card then ends with the last step it knows and says what is missing, for
+  every kind of change. A line that does not begin with the name the inventory
+  has now (a renamed device) gives a step only if this page knows that step:
+  a device's own name can read like one (`HQ: core — 2`).
 * **`templates.*` is not in this build.** The source is offered disabled with
   that as its reason. `TemplatePicker` exists for builds that have the
   methods and reads their answers defensively, because no spec in this
   repository pins their shapes down; if a template library lands, pin them in
   `api/types/` and tighten it.
+
+## Radio changes
+
+A radio change (`docs/dev/spec-radio.md`) moves a link's channel, adds to the
+list a slave looks on, runs a survey, tests the dead-man, or removes a revert
+that was left behind. It has one device, an order of steps with waits between
+them, and it takes down the link it is about, so it has a card of its own
+(`radio/RadioCard.tsx`) in place of `DeviceCard`, inside the same page.
+
+```
+words.ts       what each kind does, means and warns of, in every state
+order.ts       the steps in order with their lines, the way back, and the
+               live stepper's rows
+timing.ts      the deadlines, and when a plan lapses
+holds.ts       what verification waits for
+statement.ts   what approving stands for, and what the typed name confirms
+ledger.ts      the reverts still armed, whose they are and what they are
+figures.ts     the proposer's figures beside the engine's
+survey.ts      what a survey may claim
+```
+
+These eight know no React and are unit tested; the `.tsx` files only lay out
+what they answer.
+
+* **The page's sentences for configuration lines are never used for a
+  radio.** "Nothing was left changed on the devices that failed" is the wrong
+  thing to read about a link that did not come back. Every sentence that
+  depends on the kind comes from `words.ts`.
+* **Every wait is the plan's.** A lab link's are not a real link's, so none is
+  repeated from memory or read from the settings. The one exception is how
+  long a plan counts (`changes.radio.plan_valid_h`), which the plan does not
+  carry; while that is not known the page says nothing about it.
+* **Whether a plan can be applied is said before it is signed.** The engine
+  judges `changes.allow_unverified_writes` only when a change is applied, so a
+  plan that rests on something unverified while the setting is off is read,
+  typed for and approved, and then refused. The page looks at the setting as
+  it is now, not as it was when the plan was made.
+* **A line no step has a place for is still shown**, in a last step called
+  "Also in this plan": what is approved is on the screen, whatever the engine
+  files it under.
+* **"Not known" is not "none".** An engine without `changes.guards`, a list
+  that could not be read and a list with nothing open read differently, and so
+  do a reach that was worked out, one that a test contradicted and one with a
+  gap in it.
+* **A check with `not_run` is looked at before `ok`** (`Checks`), for ordinary
+  changes too: the engine leaves `ok` true so that nothing is rolled back for
+  a check it could not make. It has its own mark and the words "not run".
+* **The typed name goes with the plan it was typed for.** When a plan is
+  replaced on screen the box is emptied, for every kind of change: the name
+  stands for what that plan found.
+* **A planning somebody else started is followed**, by the job the change
+  names (`job_id`): an undo, the removal of a revert and a proposal of the
+  radio links page all open this page while the engine is still planning. A
+  refusal stays on the page with its reason (`planRefusal`); the toast only
+  counts devices.
+* **A planning that was stopped is not a failure** (`describePlanning`). The
+  engine keeps no old plan for a device it had not finished with, so the toast
+  says how many have none now. Plans that outlive a failed planning are from
+  before: the toast then gives the reason, since the page has no other place
+  for it.
+* **The list of armed reverts is asked again with every change event and once
+  a minute.** The contract has no event for an entry that a read closes. When
+  it cannot be read again, the last one stays on the page and is called old,
+  and nothing on it is said to be there still, or gone.
+* **A change whose job has ended is neither running nor over.** Nocturne
+  was closed in the middle, and marks the change when it starts again, from
+  what it then reads (`spec-radio.md`, "A restart of Nocturne during a radio
+  change"). An ordinary close cancels the job, a crash leaves it failed; both
+  are the same here. A job ends a moment after its change is marked, so the
+  change is read once more before anything is said (`readAfter` in `live.ts`).
+  Until it is marked the page says that it was broken off, names what is read,
+  and offers no "Stop": there is nothing left to stop.
+* **A way back is announced only for a failure that has one.** A far end's
+  uptime that could not be read, or a last backup that failed, comes after the
+  decision and takes nothing back. Of a dead-man that no read shows gone
+  (`disarmed` failed) only the engine knows what follows, so nothing is said
+  to come next.
+* **The typed name stands for everything the plan found**, a move home's too:
+  its own sentences come first, and what else was found is named after them.
+* **A figure only one side has is not a difference.** It is called that, and
+  counts neither for nor against the two agreeing.
+
+The engine cannot plan a radio change yet. `tests/changes-radio.spec.ts` and
+`tests/changes-radio.shots.ts` therefore run on the mock transport with plans
+written by hand from the contract (`tests/support/radioChanges.ts`,
+`radioWorld.ts`; `radioWire.ts` puts `null` where there is nothing, as the
+engine's structs do): they show what this page makes of those documents, and
+nothing about what the engine or a radio does.
 
 ## Things the foundation (or another slice) might want
 

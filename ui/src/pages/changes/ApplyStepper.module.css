@@ -16,7 +16,7 @@
 }
 
 .check {
-  grid-template-columns: 16px 16ch 1fr;
+  grid-template-columns: 16px 16ch 7ch 1fr;
 }
 
 .icon {
@@ -28,16 +28,16 @@
 }
 
 .step[data-status='done'] .icon,
-.check[data-ok='true'] .icon {
+.check[data-state='passed'] .icon {
   color: var(--ok);
 }
 
-.check[data-ok='not-run'] .icon {
+.check[data-state='not run'] .icon {
   color: var(--warn);
 }
 
 .step[data-status='failed'] .icon,
-.check[data-ok='false'] .icon {
+.check[data-state='failed'] .icon {
   color: var(--crit);
 }
 
@@ -46,8 +46,10 @@
 }
 
 .name {
+  min-width: 0;
   color: var(--text-1);
   font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
 }
 
 .step[data-status='waiting'] .name {
@@ -61,8 +63,25 @@
   overflow-wrap: anywhere;
 }
 
+.outcome {
+  color: var(--text-2);
+}
+
+.check[data-state='failed'] .outcome {
+  color: var(--crit);
+  font-weight: var(--fw-medium);
+}
+
+.skipped {
+  margin: var(--sp-4) 0 0;
+  max-width: 76ch;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: var(--lh);
+}
+
 .step[data-status='failed'] .detail,
-.check[data-ok='false'] .detail {
+.check[data-state='failed'] .detail {
   color: var(--crit);
 }
 
@@ -75,4 +94,19 @@
   font-family: var(--font-mono);
   font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
+}
+
+/* In a narrow card what a step or a check said goes under its name. Only a
+   card that is a container of its own answers this. */
+@container (max-width: 480px) {
+  .step,
+  .check {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .detail {
+    grid-row: 2;
+    grid-column: 2 / -1;
+  }
 }

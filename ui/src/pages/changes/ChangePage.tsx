@@ -17,6 +17,10 @@
  * "Roll back…" sends nothing either: `changes.rollback` answers a new change
  * that takes the devices back, worked out from what they hold now, and the
  * page opens it — to be read, approved and applied like any other.
+ *
+ * A radio change goes through the same three rules with words, a card and a
+ * statement of its own (`radio/`): the sentences written for configuration
+ * lines are untrue of a link that goes down and has to come back.
  */
 
 import {
@@ -40,8 +44,9 @@ import type {
   ChangeIdParams,
   ChangeView,
   ChangesRollbackParams,
+  ChangesSettings,
 } from '@/api/types/changes';
-import type { AuditList, DeviceRow, Job } from '@/api/types/core';
+import type { AuditList, DeviceRow, Job, JobCancelled } from '@/api/types/core';
 import { registerCommand } from '@/app/CommandPalette/commands';
 import { usePageHeader } from '@/app/Header';
 import { Page } from '@/app/Page';
@@ -67,6 +72,7 @@ import {
   type ReviewState,
 } from './approval';
 import { plural } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 import {
   canApprove,
   canCancel,
@@ -77,6 +83,7 @@ import {
   noWayBack,
   openUndo,
   ORIGIN_LABEL,
+  planRefusal,
   RISK_LABEL,
   riskTone,
   rollbackCandidates,
@@ -87,7 +94,26 @@ import {
   undoNotices,
 } from './change';
 import { DeviceCard } from './DeviceCard';
-import { reportOutcome, useChangeJob } from './useChangeJob';
+import { underway, underwayOn, withSteps } from './live';
+import { radioStepper, stoppedAt } from './radio/order';
+import { RadioCard } from './radio/RadioCard';
+import { applyLead, approveLead, statementOf, type ArmedThere } from './radio/statement';
+import { lapseOf } from './radio/timing';
+import { useLedger } from './radio/useLedger';
+import {
+  canUndo,
+  hitsText,
+  nowSentence,
+  planningSentence,
+  radioFacts,
+  radioNotices,
+  radioOutcome,
+  radioStep,
+  stateSentence as radioStateSentence,
+  stopSentence,
+  undoQuestion,
+} from './radio/words';
+import { describeOutcome, describePlanning, reportOutcome, useChangeJob, useReadAfter } from './useChangeJob';
 import styles from './ChangePage.module.css';
 
 const EMPTY_REVIEW: ReviewState = { seen: new Set<string>(), declared: false };
@@ -135,10 +161,29 @@ export default function ChangePage({ id }: ChangePageProps) {
     { invalidateOn: ['audit.appended'] },
   );
 
-  const data = change.data;
+  const jobId = change.data?.job_id;
+  const applyJob = useRpc<Job>(
+    'jobs.get',
+    { id: jobId },
+    { enabled: Boolean(jobId), invalidateOn: ['jobs.changed', 'changes.progress'] },
+  );
+  // Its job has ended and the change reads as if it were still at work. The two
+  // are read one after the other, so the change is read once more before this
+  // says that nobody drives it (`underway`).
+  const endedJob =
+    change.data?.state === 'applying' && applyJob.data?.id === jobId && applyJob.data?.state !== 'running'
+      ? applyJob.data?.id
+      : undefined;
+  const readAfter = useReadAfter(endedJob, id);
   const names = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device.name])),
     [devices.data],
+  );
+  // Everything below reads the change with the steps of a device that is
+  // being worked on in it: the engine writes them there only afterwards.
+  const data = useMemo(
+    () => change.data && withSteps(change.data, applyJob.data, names),
+    [change.data, applyJob.data, names],
   );
   const deviceById = useMemo(
     () => new Map((devices.data ?? []).map((device) => [device.id, device])),
@@ -148,6 +193,29 @@ export default function ChangePage({ id }: ChangePageProps) {
     () => (data ? namedTargets(data, names) : []),
     [data, names],
   );
+
+  // A radio change has exactly one device, and everything said about it comes
+  // from these facts; every other change has none.
+  const only = data?.targets.length === 1 ? data.targets[0] : undefined;
+  const settings = useRpc<ChangesSettings>(
+    'settings.get',
+    { section: 'changes' },
+    { enabled: only !== undefined && radioStep(only) !== undefined, invalidateOn: ['settings.changed'] },
+  );
+  const writesAllowed = settings.data?.allow_unverified_writes;
+  const radio = useMemo(
+    () =>
+      data && only
+        ? radioFacts(data, only, names, Boolean(deviceById.get(only.device_id)?.lab), writesAllowed)
+        : undefined,
+    [data, only, names, deviceById, writesAllowed],
+  );
+  const inventory = useMemo(
+    () => (devices.data ? new Set(devices.data.map((device) => device.id)) : undefined),
+    [devices.data],
+  );
+  const ledger = useLedger(radio, inventory);
+  const now = useNow(60_000);
 
   // A plan that was replaced takes its review with it: nothing the person
   // read about the old plan says anything about the new one.
@@ -174,20 +242,18 @@ export default function ChangePage({ id }: ChangePageProps) {
     if (firstHashes.current !== hashes) {
       firstHashes.current = hashes;
       setReplaced(true);
+      // A name was typed for what the old plan found, not for what this one did.
+      setTyped(new Map());
     }
   }, [hashes, planned]);
 
   const planning = useChangeJob('changes.plan', id, {
-    onFinished: (finished) => {
-      const failed = finished.targets.filter((target) => target.plan == null);
-      if (failed.length > 0) {
-        toast.warning(`${plural(failed.length, 'device')} could not be planned`);
-      } else {
-        toast.success('Planned', { description: 'Read the commands below before approving.' });
-      }
-    },
+    onFinished: (finished, job) => reportOutcome(describePlanning(finished, job, radio ? 'plan' : 'commands')),
   });
-  const applying = useChangeJob('changes.apply', id, { onFinished: reportOutcome });
+  const applying = useChangeJob('changes.apply', id, {
+    onFinished: (finished, _job, open) =>
+      reportOutcome(radio ? radioOutcome(finished, radio) : describeOutcome(finished), { change: finished, open }),
+  });
   const undo = useRpcMutation<ChangeCreatedWithJob, ChangesRollbackParams>('changes.rollback', {
     invalidates: ['changes.'],
     errorToast: 'The undo could not be worked out',
@@ -207,11 +273,7 @@ export default function ChangePage({ id }: ChangePageProps) {
     invalidates: ['changes.'],
   });
 
-  const applyJob = useRpc<Job>(
-    'jobs.get',
-    { id: data?.job_id },
-    { enabled: Boolean(data?.job_id), invalidateOn: ['jobs.changed', 'changes.progress'] },
-  );
+  const stopPlanning = useRpcMutation<JobCancelled, { id: string }>('jobs.cancel');
 
   usePageHeader({
     title: data?.title ?? 'Change',
@@ -254,22 +316,50 @@ export default function ChangePage({ id }: ChangePageProps) {
     );
   }
 
+  const radioPlan = radio ? (only?.plan ?? undefined) : undefined;
+  const lapse =
+    radioPlan && (data.state === 'planned' || data.state === 'approved')
+      ? lapseOf(radioPlan.planned_at, settings.data?.radio?.plan_valid_h, now)
+      : undefined;
+  // What a name is typed for is not taken from a list that may be over.
+  const armed: ArmedThere =
+    ledger.status === 'loading' || (ledger.status === 'read' && !ledger.failed) ? ledger : { status: 'not known' };
+  // A change that was only just made is planned by a job this page did not
+  // start: an undo, the removal of a revert, a move another screen proposed.
+  // The change names that job, so the page follows it all the same.
+  const theirs =
+    applyJob.data?.kind === 'changes.plan' && applyJob.data.state === 'running' ? applyJob.data : undefined;
+  const isPlanning = planning.running || planning.starting || theirs !== undefined;
+  const planJob = planning.running ? planning.job : theirs;
+  const refused = isPlanning ? undefined : planRefusal(data, applyJob.data);
+
   const bound = binding(data, names);
   const approvedButStale = data.state === 'approved' && !bound.bound;
   const undoneByLinked = linkedFrom(undoneBy.data, undoneBy.error as RpcError | null);
-  const notices = undoNotices(
-    data,
-    linkedFrom(undoes.data, undoes.error as RpcError | null),
-    undoneByLinked,
-  );
+  const undoesLinked = linkedFrom(undoes.data, undoes.error as RpcError | null);
+  const ownNotices = undoNotices(data, undoesLinked, undoneByLinked);
+  const notices = radio
+    ? radioNotices(ownNotices, radio, data.state, { undoes: undoesLinked, undoneBy: undoneByLinked })
+    : ownNotices;
   // While an undo is waiting the engine refuses another, so it is not offered:
   // the notice above points at the one there is.
   const undoable =
-    data.undone_by && openUndo(undoneByLinked) ? [] : rollbackCandidates(data);
-  const driftFailed = data.targets.some((target) =>
-    target.result?.steps.some((step) => step.name === 'drift check' && !step.ok),
-  );
+    (data.undone_by && openUndo(undoneByLinked)) || (radio && !canUndo(radio, data))
+      ? []
+      : rollbackCandidates(data);
+  const stopped = radio && data.state === 'failed' ? stoppedAt(only?.result ?? undefined) : undefined;
+  const driftFailed =
+    !radio &&
+    data.targets.some((target) =>
+      target.result?.steps.some((step) => step.name === 'drift check' && !step.ok),
+    );
   const running = data.state === 'applying';
+  const how = underway(data, applyJob, readAfter);
+  // Nobody drives a radio change that Nocturne was closed in the middle of:
+  // the engine finds it when it starts, and marks it by what it then reads.
+  const interrupted = radio !== undefined && how.status === 'interrupted';
+  const radioRows = radio && radioStepper(only?.result ?? undefined, radio, how.status === 'known');
+  const stepsDone = radioRows?.filter((row) => row.at !== undefined).length;
   const applyError = (applying.error ?? null) as RpcError | null;
   const approveError = (approve.error ?? null) as RpcError | null;
 
@@ -318,7 +408,7 @@ export default function ChangePage({ id }: ChangePageProps) {
         {canPlan(data.state) && (
           <Button
             icon={RefreshCw}
-            loading={planning.running || planning.starting}
+            loading={isPlanning}
             onClick={() => planning.start()}
           >
             {data.state === 'draft' ? 'Plan' : 'Plan again'}
@@ -333,6 +423,7 @@ export default function ChangePage({ id }: ChangePageProps) {
               const ok = await confirm({
                 title: `Plan the way back on ${plural(undoable.length, 'device')}?`,
                 description: `Nocturne reads ${where.join(', ')} and works out the commands that take each of them back to the configuration it had before this change. They become a new change, opened next: nothing is sent until it is approved and applied, like any other change.`,
+                ...(radio && undoQuestion(radio)),
                 confirmLabel: 'Plan the undo',
               });
               if (!ok) return;
@@ -341,7 +432,7 @@ export default function ChangePage({ id }: ChangePageProps) {
                 {
                   onSuccess: (created) => {
                     toast.success('The undo is being planned', {
-                      description: 'Nothing has been sent. Read its commands, then approve it.',
+                      description: `Nothing has been sent. Read its ${radio ? 'plan' : 'commands'}, then approve it.`,
                     });
                     void navigate(`/changes/${created.change.id}`);
                   },
@@ -352,7 +443,7 @@ export default function ChangePage({ id }: ChangePageProps) {
             Roll back…
           </Button>
         )}
-        {canCancel(data.state) && (
+        {canCancel(data.state) && !interrupted && (
           <Button
             icon={CircleX}
             loading={cancel.isPending}
@@ -360,7 +451,9 @@ export default function ChangePage({ id }: ChangePageProps) {
               const ok = await confirm({
                 title: running ? 'Stop applying this change?' : 'Cancel this change?',
                 description: running
-                  ? `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`
+                  ? radio
+                    ? stopSentence(radio)
+                    : `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`
                   : 'The change is kept as a record, but it will not be applied.',
                 confirmLabel: running ? 'Stop' : 'Cancel the change',
                 cancelLabel: 'Keep going',
@@ -397,11 +490,23 @@ export default function ChangePage({ id }: ChangePageProps) {
       <div className={styles.page}>
         <header className={styles.intro}>
           <div className={styles.headline}>
-            <StatusPill tone={stateTone(data.state)}>{STATE_LABEL[data.state]}</StatusPill>
+            {interrupted ? (
+              <StatusPill tone="warn">Interrupted</StatusPill>
+            ) : (
+              <StatusPill tone={stateTone(data.state)}>{STATE_LABEL[data.state]}</StatusPill>
+            )}
             {risk && <Badge tone={riskTone(risk)}>{RISK_LABEL[risk]}</Badge>}
             {hits > 0 && (
-              <Tooltip content="Management or access resources: every one of these devices has to be named to approve the change.">
-                <Badge tone="crit">{plural(hits, 'protected resource')}</Badge>
+              <Tooltip
+                content={
+                  radio
+                    ? 'What this change can take down or could not check: the device has to be named to approve it.'
+                    : 'Management or access resources: every one of these devices has to be named to approve the change.'
+                }
+              >
+                <Badge tone={radio && data.approval ? 'neutral' : 'crit'}>
+                  {radio ? hitsText(hits, data) : plural(hits, 'protected resource')}
+                </Badge>
               </Tooltip>
             )}
             {data.origin === 'assistant' && (
@@ -411,7 +516,14 @@ export default function ChangePage({ id }: ChangePageProps) {
             )}
             {data.ticket && <span className={styles.ticket}>{data.ticket}</span>}
           </div>
-          <p className={styles.sentence}>{stateSentence(data)}</p>
+          <p className={styles.sentence} data-testid="state-sentence">
+            {radio
+              ? radioStateSentence(data.state, radio, only?.result ?? undefined, {
+                  lapsed: lapse?.lapsed,
+                  how: how.status,
+                })
+              : stateSentence(data)}
+          </p>
           {data.description !== '' && <p className={styles.description}>{data.description}</p>}
           <p className={styles.meta}>
             {data.origin !== 'user' && <>{ORIGIN_LABEL[data.origin]} · </>}
@@ -451,55 +563,77 @@ export default function ChangePage({ id }: ChangePageProps) {
           </section>
         ))}
 
-        {(planning.running || planning.starting) && (
+        {isPlanning && (
           <section className={styles.banner} data-tone="info" aria-label="Planning">
             <div className={styles.bannerText}>
-              <strong>Working out the commands</strong>
+              <strong>Working out the {radio ? 'plan' : 'commands'}</strong>
               <span>
-                Reading the running configuration of {plural(data.targets.length, 'device')}.
-                Nothing is changed.
+                {radio
+                  ? planningSentence(radio)
+                  : `Reading the running configuration of ${plural(data.targets.length, 'device')}. Nothing is changed.`}
               </span>
             </div>
             <ProgressBar
               className={styles.bannerBar}
-              value={planning.job?.done}
-              max={planning.job?.total || data.targets.length}
+              value={planJob?.done}
+              max={planJob?.total || data.targets.length}
             />
-            <Button size="sm" onClick={planning.cancel}>
+            <Button
+              size="sm"
+              onClick={() => (theirs ? stopPlanning.mutate({ id: theirs.id }) : planning.cancel())}
+            >
               Cancel
             </Button>
           </section>
         )}
 
-        {planning.error && (
+        {(planning.error || refused !== undefined) && (
           <section className={styles.banner} data-tone="crit" aria-label="Planning failed">
             <div className={styles.bannerText}>
               <strong>The change could not be planned</strong>
-              <span data-testid="plan-error">{planning.error.message}</span>
+              <span data-testid="plan-error">{planning.error?.message ?? refused}</span>
             </div>
           </section>
         )}
 
-        {running && (
+        {interrupted && radio && radioRows && (
+          <section className={styles.banner} data-tone="warn" aria-label="Interrupted">
+            <div className={styles.bannerText}>
+              <strong>Interrupted</strong>
+              <span>{nowSentence(radioRows, radio, how)}</span>
+            </div>
+          </section>
+        )}
+
+        {running && !interrupted && (
           <section className={styles.banner} data-tone="info" aria-label="Applying">
             <div className={styles.bannerText}>
               <strong>Applying</strong>
               <span>
-                {applyJob.data?.message ||
-                  `Backup, drift check, send, settle, verify — on ${plural(data.targets.length, 'device')}.`}
+                {radio && radioRows
+                  ? nowSentence(radioRows, radio, how)
+                  : applyJob.data?.message ||
+                    `Backup, drift check, send, settle, verify — on ${plural(data.targets.length, 'device')}.`}
               </span>
             </div>
+            {/* The job counts devices. A radio change has one, with minutes of
+                waiting on it, so its bar counts the steps instead. */}
             <ProgressBar
               className={styles.bannerBar}
-              value={applyJob.data?.done}
-              max={applyJob.data?.total || data.targets.length}
+              value={radioRows ? (how.status === 'known' ? stepsDone : undefined) : applyJob.data?.done}
+              max={radioRows ? radioRows.length : applyJob.data?.total || data.targets.length}
+              valueText={
+                radioRows && how.status === 'known' ? `${stepsDone} of ${plural(radioRows.length, 'step')}` : undefined
+              }
             />
             <Button
               size="sm"
               onClick={async () => {
                 const ok = await confirm({
                   title: 'Stop applying this change?',
-                  description: `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`,
+                  description: radio
+                    ? stopSentence(radio)
+                    : `The device being configured right now ${ifItFails(data)}. The ones after it are skipped.`,
                   confirmLabel: 'Stop',
                   cancelLabel: 'Keep going',
                   tone: 'danger',
@@ -527,6 +661,44 @@ export default function ChangePage({ id }: ChangePageProps) {
           </section>
         )}
 
+        {stopped && (
+          <section
+            className={styles.banner}
+            data-tone="warn"
+            aria-label="Stopped before anything was sent"
+            data-testid="stopped"
+          >
+            <div className={styles.bannerText}>
+              <strong>It stopped at “{stopped.label}”, before anything was sent</strong>
+              <span>{stopped.detail}</span>
+            </div>
+            <Button size="sm" icon={RefreshCw} onClick={() => planning.start()}>
+              Plan again
+            </Button>
+          </section>
+        )}
+
+        {lapse?.lapsed && (
+          <section
+            className={styles.banner}
+            data-tone="warn"
+            aria-label="The plan has lapsed"
+            data-testid="lapsed"
+          >
+            <div className={styles.bannerText}>
+              <strong>This plan has lapsed</strong>
+              <span>
+                It was worked out at {formatDateTime(lapse.at - lapse.hours * 3_600_000)} and counts for{' '}
+                {plural(lapse.hours, 'hour')}: a radio moves on, and what was read of it then may no longer hold.
+                Plan it again, and read and approve the new plan.
+              </span>
+            </div>
+            <Button size="sm" icon={RefreshCw} onClick={() => planning.start()}>
+              Plan again
+            </Button>
+          </section>
+        )}
+
         {replaced && canApprove(data.state) && (
           <section
             className={styles.banner}
@@ -535,10 +707,13 @@ export default function ChangePage({ id }: ChangePageProps) {
             data-testid="plans-replaced"
           >
             <div className={styles.bannerText}>
-              <strong>These plans were worked out again while this page was open</strong>
+              <strong>
+                {radio ? 'This plan was' : 'These plans were'} worked out again while this page was open
+              </strong>
               <span>
-                The commands below are not the ones that were here a moment ago, so whatever was
-                read or approved before no longer counts. Read them again.
+                {radio
+                  ? 'The plan below is not the one that was here a moment ago, so whatever was read or approved before no longer counts. Read it again.'
+                  : 'The commands below are not the ones that were here a moment ago, so whatever was read or approved before no longer counts. Read them again.'}
               </span>
             </div>
             <Button size="sm" onClick={() => setReplaced(false)}>
@@ -573,6 +748,26 @@ export default function ChangePage({ id }: ChangePageProps) {
         <div className={styles.cards}>
           {data.targets.map((target) => {
             const device = deviceById.get(target.device_id);
+            const seen = (hash: string) =>
+              setReview((was) =>
+                was.seen.has(hash) ? was : { ...was, seen: new Set([...was.seen, hash]) },
+              );
+            if (radio && radioRows) {
+              return (
+                <RadioCard
+                  key={target.device_id}
+                  change={data}
+                  target={target}
+                  facts={radio}
+                  protectedDevice={Boolean(device?.protected)}
+                  rows={radioRows}
+                  how={how}
+                  ledger={ledger}
+                  lapse={lapse}
+                  onSeen={seen}
+                />
+              );
+            }
             return (
               <DeviceCard
                 key={target.device_id}
@@ -582,11 +777,8 @@ export default function ChangePage({ id }: ChangePageProps) {
                 lab={Boolean(device?.lab)}
                 protectedDevice={Boolean(device?.protected)}
                 defaultOpen={data.targets.length === 1 && data.state !== 'draft'}
-                onSeen={(hash) =>
-                  setReview((was) =>
-                    was.seen.has(hash) ? was : { ...was, seen: new Set([...was.seen, hash]) },
-                  )
-                }
+                onSeen={seen}
+                how={underwayOn(how, applyJob.data, target)}
               />
             );
           })}
@@ -607,6 +799,9 @@ export default function ChangePage({ id }: ChangePageProps) {
             onApprove={doApprove}
             pending={approve.isPending || applying.starting}
             error={approveError}
+            lead={radio && approveLead(radio, risk, lapse)}
+            statement={radio && radioPlan && statementOf(radio, radioPlan, armed)}
+            unread={radio && 'Read the plan above again, then tick “I have reviewed the plans”.'}
           />
         )}
 
@@ -615,13 +810,15 @@ export default function ChangePage({ id }: ChangePageProps) {
             <div className={styles.applyText}>
               <strong>Approved by {data.approval?.by ?? 'somebody'}</strong>
               <span>
-                {bound.bound
-                  ? `Bound to ${plural(data.approval?.plan_hashes.length ?? 0, 'plan')}. Applying connects to each device, backs it up, checks it has not drifted, sends the commands and verifies${
-                      data.targets.some((target) => noWayBack(target.plan))
-                        ? '. Where Nocturne cannot work out how to undo it, a device keeps what it took if that fails.'
-                        : ' — and rolls back if it does not verify.'
-                    }`
-                  : bound.reason}
+                {!bound.bound
+                  ? bound.reason
+                  : radio
+                    ? applyLead(radio, lapse)
+                    : `Bound to ${plural(data.approval?.plan_hashes.length ?? 0, 'plan')}. Applying connects to each device, backs it up, checks it has not drifted, sends the commands and verifies${
+                        data.targets.some((target) => noWayBack(target.plan))
+                          ? '. Where Nocturne cannot work out how to undo it, a device keeps what it took if that fails.'
+                          : ' — and rolls back if it does not verify.'
+                      }`}
               </span>
             </div>
             <ToolbarSpacer />

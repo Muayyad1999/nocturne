@@ -17,6 +17,7 @@ import type {
   TargetResult,
   TargetState,
 } from '@/api/types/changes';
+import type { Job } from '@/api/types/core';
 import type { StatusTone } from '@/design/tone';
 
 // --------------------------------------------------------------------- words
@@ -171,6 +172,7 @@ export const ORIGIN_LABEL: Record<ChangeOrigin, string> = {
   restore: 'Restore',
   drift: 'Drift',
   playbook: 'Playbook',
+  radio: 'Radio links',
 };
 
 /** The protected-resource rules, in words an approver can act on. */
@@ -199,6 +201,18 @@ const HIT_KIND_LABEL: Record<string, string> = {
   routing_removal: 'Routing',
   hostname: 'Hostname',
   no_dead_man_switch: 'No dead-man switch',
+  radio_management_path: 'Reached through its own link',
+  radio_unverified_write: 'Never checked on a real device',
+  radio_link_down_return: 'The link may be down when this is sent',
+  radio_only_path: 'Devices behind this link',
+  radio_slave_unseen: 'The other end cannot be read',
+  radio_master_serves_many: 'May serve other stations',
+  radio_return_through_radar: 'The way back waits for radar',
+  radio_survey_outage: 'Takes the link down',
+  radio_drill_may_blink: 'May restart the radio',
+  radio_guard_remove: 'Removes an armed revert',
+  radio_config: 'Configuration of a radio',
+  radio_regulatory: 'Regulatory setting of a radio',
 };
 
 /** A rule this build has no word for is shown as the backend named it. */
@@ -303,7 +317,12 @@ export function sendingWords(
   result: TargetResult | undefined,
   byHand = false,
 ): { title: string; caption: string } {
-  if (!result || result.state === 'pending' || result.state === 'applying')
+  if (result?.state === 'applying')
+    return {
+      title: 'What is sent',
+      caption: `${byHand ? 'In' : 'In configuration mode, in'} this order, one line at a time. What the device answered is shown here once it is done with.`,
+    };
+  if (!result || result.state === 'pending')
     return {
       title: 'What will be sent',
       caption: byHand
@@ -341,6 +360,21 @@ export function rollbackCandidates(change: Change): string[] {
         (target.result.state === 'applied' || mayHoldTheChange(target.result)),
     )
     .map((target) => target.device_id);
+}
+
+/**
+ * Why the last planning came to nothing, from its job. The change itself only
+ * goes back to being a draft, so without this a refusal is a toast that has
+ * gone by the time anybody opens the page.
+ */
+export function planRefusal(
+  change: Pick<Change, 'targets'>,
+  job: Pick<Job, 'kind' | 'state' | 'error'> | undefined,
+): string | undefined {
+  if (job?.kind !== 'changes.plan' || job.state !== 'failed' || !job.error) return undefined;
+  if (change.targets.every((target) => target.plan != null)) return undefined;
+  // With one device the count in front of the reason says nothing.
+  return change.targets.length === 1 ? job.error.replace(/^1 of 1 devices could not be planned: /, '') : job.error;
 }
 
 // ------------------------------------------------------------ the undo link
@@ -490,6 +524,8 @@ export const STEP_LABEL: Record<string, string> = {
   'drift check': 'Drift check',
   snapshot: 'Snapshot',
   backup: 'Backup',
+  /** Only where it failed: that the device is being changed could not be written down, so it was not. */
+  record: 'Record',
   'arm guard': 'Arm dead-man switch',
   apply: 'Send',
   verify: 'Verify',
@@ -522,11 +558,18 @@ export interface StepperRow {
  * The live stepper for one device: every step the engine has reported, in the
  * order it reported them, followed by the ones still to come while the device
  * is working. Nothing is invented — a step that has not happened is
- * "waiting", never "done".
+ * "waiting", never "done". `guard`, `save`: whether this change arms a
+ * dead-man switch, and whether it saves. Without `known` the steps reported may
+ * not be all there were, and nothing is said of the rest.
  */
 export function stepper(
   result: TargetResult | undefined,
-  options: { guard?: boolean; noWayBack?: boolean } = {},
+  {
+    guard = false,
+    save = true,
+    known = true,
+    noWayBack = false,
+  }: { guard?: boolean; save?: boolean; known?: boolean; noWayBack?: boolean } = {},
 ): StepperRow[] {
   const steps: Step[] = result?.steps ?? [];
   const running = result?.state === 'applying' || result === undefined;
@@ -540,22 +583,35 @@ export function stepper(
 
   // While a device is still working, show what is still to come. Once it has
   // stopped, the steps that happened are the whole truth.
-  if (!running) return rows;
+  if (!running || !known) return rows;
 
-  const reported = new Set(steps.map((step) => step.name));
-  // A snapshot that could not read everything only leaves a check out.
-  const failed = steps.some((step) => !step.ok && step.name !== 'snapshot');
-  const upcoming = APPLY_STEPS.filter((name) => {
-    if (reported.has(name)) return false;
-    if (name === 'arm guard' || name === 'disarm guard') return options.guard === true;
-    return true;
-  });
-  // Where nothing is worked out, a failure is followed by a last look only.
-  if (failed && options.noWayBack) return rows;
-  // After a failure the pipeline rolls back instead of carrying on.
-  if (failed) return [...rows, { name: 'rollback', label: stepLabel('rollback'), status: 'running' }];
+  const names = steps.map((step) => step.name);
+  const failed = (...at: string[]) => steps.some((step) => !step.ok && at.includes(step.name));
+  // One of these fails before anything is sent: the device is left as it is,
+  // and nothing is still to come. Nor is it once the rollback has reported, or
+  // the dead-man switch was left armed: that is the last thing said of it. What
+  // follows a switch that would not be cancelled depends on the device.
+  if (
+    names.includes('rollback') ||
+    names.includes('way back') ||
+    names.includes('guard') ||
+    failed('connect', 'drift check', 'backup', 'record', 'arm guard', 'disarm guard')
+  ) {
+    return rows;
+  }
+  // After a failure from there on the pipeline rolls back instead of carrying
+  // on. No other step stops it: a snapshot with a gap costs the checks it was for.
+  // Where nothing is worked out for the device, it is only looked at once more.
+  if (failed('apply', 'verify')) {
+    if (noWayBack) return rows;
+    return [...rows, { name: 'rollback', label: stepLabel('rollback'), status: 'running' }];
+  }
 
-  const [next, ...rest] = upcoming;
+  // What was passed without a word is not still to come: a long log loses lines from its middle.
+  const reached = Math.max(-1, ...names.map((name) => (APPLY_STEPS as readonly string[]).indexOf(name)));
+  const [next, ...rest] = APPLY_STEPS.slice(reached + 1).filter(
+    (name) => (guard || !name.endsWith(' guard')) && (save || name !== 'save'),
+  );
   return [
     ...rows,
     ...(next === undefined ? [] : [{ name: next, label: stepLabel(next), status: 'running' as StepStatus }]),

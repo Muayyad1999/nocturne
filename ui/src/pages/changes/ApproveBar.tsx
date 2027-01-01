@@ -46,6 +46,16 @@ export interface ApproveBarProps {
   onApprove: (apply: boolean) => void;
   pending: boolean;
   error: RpcError | null;
+  /** Instead of the sentence that counts commands: what approving lets happen. */
+  lead?: string;
+  /**
+   * What the typed name stands for, where that is more than "a protected
+   * resource". The bar then stays at the end of the plan instead of floating
+   * over it: a statement that long is read, and would hide what it is about.
+   */
+  statement?: { lead: string; points: readonly string[] };
+  /** Instead of "Open the plan": what makes a plan count as read that is on screen already. */
+  unread?: string;
 }
 
 export function ApproveBar({
@@ -60,6 +70,9 @@ export function ApproveBar({
   onApprove,
   pending,
   error,
+  lead,
+  statement,
+  unread,
 }: ApproveBarProps) {
   const gate = readiness(targets, typed, review);
   const confirmations = needsConfirmation(targets);
@@ -70,27 +83,38 @@ export function ApproveBar({
   );
 
   return (
-    <section className={styles.bar} aria-label="Approval">
+    <section className={styles.bar} data-long={statement ? true : undefined} aria-label="Approval">
       <div className={styles.inner}>
         <p className={styles.lead}>
-          Approving sends <strong>{plural(commands, 'command')}</strong> to{' '}
-          <strong>{plural(targets.length, 'device')}</strong>
-          {risk ? (
+          {lead ?? (
             <>
-              {' '}
-              at <strong>{RISK_LABEL[risk].toLowerCase()}</strong>
+              Approving sends <strong>{plural(commands, 'command')}</strong> to{' '}
+              <strong>{plural(targets.length, 'device')}</strong>
+              {risk ? (
+                <>
+                  {' '}
+                  at <strong>{RISK_LABEL[risk].toLowerCase()}</strong>
+                </>
+              ) : null}
+              . The approval is bound to the plans above: if they are worked out again, it stops being
+              valid.
             </>
-          ) : null}
-          . The approval is bound to the plans above: if they are worked out again, it stops being
-          valid.
+          )}
         </p>
 
         {confirmations.length > 0 && (
           <div className={styles.confirms}>
             <p className={styles.confirmLead}>
               <ShieldAlert size={14} aria-hidden />
-              {confirmationReason(confirmations)}
+              {statement?.lead ?? confirmationReason(confirmations)}
             </p>
+            {statement && (
+              <ul className={styles.points} data-testid="confirm-statement">
+                {statement.points.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
+              </ul>
+            )}
             {confirmations.map((entry) => {
               const value = typed.get(entry.deviceId) ?? '';
               const ok = typedConfirmationOk(value, entry.name);
@@ -101,12 +125,14 @@ export function ApproveBar({
                   hint={
                     ok
                       ? 'Confirmed.'
-                      : [
-                          ...(touchedHits(entry.plan).length > 0
-                            ? [`${plural(touchedHits(entry.plan).length, 'protected resource')} on this device.`]
-                            : []),
-                          ...(withoutSwitch(entry.plan) ? ['No dead-man switch on this device.'] : []),
-                        ].join(' ')
+                      : statement
+                        ? undefined
+                        : [
+                            ...(touchedHits(entry.plan).length > 0
+                              ? [`${plural(touchedHits(entry.plan).length, 'protected resource')} on this device.`]
+                              : []),
+                            ...(withoutSwitch(entry.plan) ? ['No dead-man switch on this device.'] : []),
+                          ].join(' ')
                   }
                   error={value !== '' && !ok ? `That is not ${entry.name}.` : undefined}
                 >
@@ -129,7 +155,7 @@ export function ApproveBar({
         {shown.length > 0 && (
           <ul className={styles.blockers} data-testid="approve-blockers">
             {shown.map((blocker) => (
-              <li key={blocker.kind}>{blocker.text}</li>
+              <li key={blocker.kind}>{(blocker.kind === 'review' && unread) || blocker.text}</li>
             ))}
           </ul>
         )}

@@ -34,6 +34,7 @@ import {
   touchedHits,
   withoutSwitch,
 } from './change';
+import { missingSteps, type Underway } from './live';
 import { PlanDiff } from './PlanDiff';
 import styles from './DeviceCard.module.css';
 
@@ -49,6 +50,8 @@ export interface DeviceCardProps {
   /** Called with the plan's hash the first time the card is opened. */
   onSeen?: (planHash: string) => void;
   defaultOpen?: boolean;
+  /** While it is being applied: whether the steps of this device are all there were. */
+  how?: Underway;
 }
 
 export function DeviceCard({
@@ -59,6 +62,7 @@ export function DeviceCard({
   protectedDevice,
   onSeen,
   defaultOpen = false,
+  how = { status: 'known' },
 }: DeviceCardProps) {
   const [open, setOpen] = useState(defaultOpen);
   const [transcript, setTranscript] = useState(false);
@@ -93,6 +97,8 @@ export function DeviceCard({
   }, [defaultOpen, plan?.plan_hash]);
 
   const applying = change.state === 'applying';
+  const atWork = applying && (!result || result.state === 'pending' || result.state === 'applying');
+  const missing = atWork ? missingSteps(how, (result?.steps.length ?? 0) > 0) : undefined;
 
   return (
     <section className={styles.card} data-open={open || undefined} data-testid="device-card">
@@ -158,9 +164,16 @@ export function DeviceCard({
                   <ApplyStepper
                     result={result}
                     guard={plan.guard != null}
+                    save={change.options.save}
+                    known={missing === undefined}
                     noWayBack={byHand !== undefined}
                     label={`Pipeline on ${name}`}
                   />
+                  {missing && (
+                    <p className={styles.caption} data-testid="steps-missing">
+                      {missing}
+                    </p>
+                  )}
                   {result?.error && (
                     <p className={styles.callout} data-tone="crit" data-testid="target-error">
                       <TriangleAlert size={14} aria-hidden /> {result.error}
