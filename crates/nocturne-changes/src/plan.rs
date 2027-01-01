@@ -19,6 +19,7 @@ use nocturne_drivers::model::{Interface, Kind, Neighbor};
 use nocturne_drivers::policy::CommandClass;
 use nocturne_drivers::profile::Platform;
 use nocturne_drivers::session::DriverError;
+use nocturne_drivers::typed::Typing;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -33,6 +34,7 @@ use crate::redact::{self, Hider};
 use crate::risk;
 use crate::rollback::named;
 use crate::settings::Settings;
+use crate::typed;
 
 /// Sub-commands that only mean something inside a section. Typing one at the
 /// top level is a mistake, not a command to guess at.
@@ -87,13 +89,19 @@ pub fn predict(running: &str, commands: &[String], syntax: Syntax) -> (ConfigTre
 fn validate_lines(
     lines: &[String],
     syntax: Syntax,
+    typing: &Typing,
     hide: &Hider,
 ) -> AppResult<(Vec<String>, Vec<String>)> {
     let mut commands: Vec<String> = Vec::new();
     let mut unknown: Vec<String> = Vec::new();
     let mut section: Option<String> = None;
-    for (index, raw) in lines.iter().enumerate() {
-        let line = raw.trim();
+    for typed::Written {
+        index,
+        text,
+        banner,
+    } in typed::commands_of(lines, syntax, typing)
+    {
+        let line = text.trim();
         if line.is_empty() || line.starts_with('!') || line.starts_with('#') {
             continue;
         }
@@ -107,7 +115,7 @@ fn validate_lines(
                 "section": section.as_deref().map(|open| hide.line(open)),
             })))
         };
-        if line.contains(['\n', '\r']) {
+        if !banner && line.contains(['\n', '\r']) {
             return refuse(format!(
                 "`{shown}` contains a line break; give one command per line"
             ));
@@ -123,7 +131,8 @@ fn validate_lines(
             // of lower-case letters is a value, not a keyword somebody
             // abbreviated or one Nocturne does not know — and the word that
             // is reported ends up in an error or in the reasons for the risk.
-            match abbrev::inspect(shown) {
+            // (Of a banner only the first line is a command.)
+            match abbrev::inspect(shown.lines().next().unwrap_or(shown)) {
                 Verdict::Full => {}
                 Verdict::Refuse(message) => {
                     // The rules know a secret by the keywords in front of it,
@@ -324,11 +333,15 @@ fn first_few(lines: &[String], limit: usize) -> String {
 
 /// The commands a change means on this device, and why they are or are not
 /// safe. The session is used to read; nothing is written.
+///
+/// `undo`: this takes a change back. Nobody can edit such a plan, so a line
+/// of it that cannot be typed is left out and said, and not refused.
 pub async fn plan_on(
     app: &App,
     cli: &mut Cli,
     intent: &Intent,
     options: &Options,
+    undo: bool,
 ) -> AppResult<Plan> {
     let device = cli.device.clone();
     let platform = cli.platform.clone();
@@ -376,7 +389,13 @@ pub async fn plan_on(
     }
     let (mut commands, unknown) = match intent {
         Intent::Lines { lines } => {
-            validate_lines(&apart::as_read(&platform, lines.clone()), syntax, &hide)?
+            typed::check_lines(lines, Some(&platform), &device.name, &hide)?;
+            validate_lines(
+                &apart::as_read(&platform, lines.clone()),
+                syntax,
+                &platform.profile.cli.typing,
+                &hide,
+            )?
         }
         Intent::Intended {
             config,
@@ -421,6 +440,17 @@ pub async fn plan_on(
             (commands, Vec::new())
         }
     };
+
+    let mut lost = Vec::new();
+    if undo {
+        let (kept, left_out) = typed::way_back(commands.clone(), &platform, &hide);
+        if !kept.is_empty() {
+            commands = kept;
+            warnings.extend(typed::lost_warning(&left_out, &device.name));
+            lost = left_out;
+        }
+    }
+    typed::check_commands(&commands, &platform, &device.name, &hide)?;
 
     // The pipeline configures; it does not operate the device.
     if let Some((command, verdict)) = commands
@@ -607,7 +637,9 @@ pub async fn plan_on(
         ));
     } else if prediction_supported && !commands.is_empty() {
         let back = platform.profile.config.remediate(&predicted, &base_render);
-        rollback = back.commands;
+        let (kept, left_out) = typed::way_back(back.commands, &platform, &hide);
+        rollback = kept;
+        warnings.extend(typed::lost_warning(&left_out, &device.name));
         if !back.supported {
             warnings.push(
                 "Nocturne cannot compute how to undo this change on this platform; it would have to be undone by hand."
@@ -685,6 +717,7 @@ pub async fn plan_on(
         unknown_keywords: &unknown,
         prediction_supported,
     });
+    typed::falls_short(&mut risk, &lost);
 
     // A switch an earlier change left armed here goes off whatever this one
     // does. Where the device still holds something of that change, the switch
@@ -1043,7 +1076,7 @@ mod tests {
     /// The checks of a hand-written list, with the engine's own rules for
     /// what is a secret.
     fn validate_lines(lines: &[String], syntax: Syntax) -> AppResult<(Vec<String>, Vec<String>)> {
-        super::validate_lines(lines, syntax, &Hider::for_patterns(&[]))
+        super::validate_lines(lines, syntax, &Typing::default(), &Hider::for_patterns(&[]))
     }
 
     #[test]

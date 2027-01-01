@@ -212,7 +212,16 @@ pub(crate) fn store(node: &mut Node) {
                 .map(|(name, entry)| entry.export(name)),
         )
         .collect();
-    let text = node.startup.take().unwrap_or_default();
+    let given = node.startup.take().unwrap_or_default();
+    node.startup = Some(with_lines(node, &given, &lines));
+    node.startup_shown = node
+        .startup_shown
+        .take()
+        .map(|shown| with_lines(node, &shown, &lines));
+}
+
+/// `text` with `lines` in the place of its radio and schedule lines.
+fn with_lines(node: &Node, text: &str, lines: &[String]) -> String {
     let mut out: Vec<String> = Vec::new();
     // Where the lines go: in the place of the first that was there, or before
     // `end`, where a device stops reading. Behind a line that may have stopped
@@ -243,8 +252,8 @@ pub(crate) fn store(node: &mut Node) {
     }
     let at_the_end = (read_so_far && banner.is_none()).then_some(out.len());
     let place = place.or(at_the_end).unwrap_or(0);
-    out.splice(place..place, lines);
+    out.splice(place..place, lines.iter().cloned());
     let mut text = out.join("\n");
     text.push('\n');
-    node.startup = Some(text);
+    text
 }

@@ -13,8 +13,8 @@ use nocturne_design::{DesignError, Requirements};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::api::create_record;
-use crate::model::LabView;
+use crate::model::{self, LabRecord};
+use crate::{api, devices, login, words};
 
 #[derive(Deserialize)]
 struct RequirementsParams {
@@ -56,6 +56,12 @@ struct CreateLabParams {
     /// A name for the lab; the design's project name is used when absent.
     #[serde(default)]
     name: Option<String>,
+    /// Hand the password of the login made for the lab's devices to the
+    /// caller, this once. Left out, the answer only says which credential
+    /// holds it: whoever asks for a lab and not for its password (the
+    /// assistant) never gets to see one.
+    #[serde(default)]
+    show_login: bool,
 }
 
 /// Every problem at once, in the words the engine chose, because a person
@@ -87,14 +93,59 @@ fn generate(params: RequirementsParams) -> AppResult<Value> {
     }))
 }
 
-fn create_lab(app: &App, params: CreateLabParams) -> AppResult<LabView> {
+/// What the engine says of a design's passwords, which is not so of the lab.
+const ALL_PLACEHOLDERS: &str = " (every password in this lab is a placeholder)";
+
+fn create_lab(app: &App, params: CreateLabParams) -> AppResult<Value> {
     let design = nocturne_design::generate(&params.requirements).map_err(refuse)?;
     let mut spec = design.lab;
     if let Some(name) = params.name.filter(|name| !name.trim().is_empty()) {
         spec.name = name.trim().to_string();
     }
-    spec.name = crate::model::unique_name(app, &spec.name)?;
-    create_record(app, spec, "design.create_lab")
+    spec.name = model::unique_name(app, &spec.name)?;
+    let made = login::make(app, &mut spec)?;
+    if made.is_some() {
+        spec.description = spec.description.replace(
+            ALL_PLACEHOLDERS,
+            "; the password is in the vault, with the lab's credential",
+        );
+    }
+
+    let mut record = LabRecord::new(spec);
+    // Its devices are read and backed up as soon as the lab runs, so that
+    // whoever opens it finds devices Nocturne knows something about.
+    record.first_read = true;
+    record.login = made.as_ref().map(|made| made.login.clone());
+    let credentials = made
+        .iter()
+        .flat_map(|made| {
+            record
+                .spec
+                .nodes
+                .iter()
+                .filter(|node| {
+                    devices::node_profile(&node.model)
+                        .is_some_and(|(profile, _)| profile == devices::NETWORK_PROFILE)
+                })
+                .map(|node| (node.name.clone(), made.login.credential_id.clone()))
+        })
+        .collect();
+    let done = format!(
+        "Built lab `{}` from a design ({})",
+        record.name(),
+        words::count(record.spec.nodes.len(), "node", "nodes")
+    );
+    let unmade = record.clone();
+    let view = api::insert_record(app, record, &credentials, "design.create_lab", done)
+        // No lab, no login for it.
+        .inspect_err(|_| {
+            login::forget(app, &unmade);
+        })?;
+    let mut answer = serde_json::to_value(view)?;
+    if let Some(made) = made.filter(|_| params.show_login) {
+        answer["login"]["password"] = json!(made.password);
+    }
+    Ok(answer)
 }
 
 fn export(params: ExportParams) -> AppResult<Value> {

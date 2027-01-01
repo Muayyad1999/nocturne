@@ -11,6 +11,9 @@ description: >-
 credentials: {username: admin, password: secret}
 greeting: "\r\n--- JUNOS 20.4R3-S4.8 Kernel 64-bit\r\n\r\nadmin@edge-rtr>"
 dialogue:
+  # Or a blank would be a key that completes the word before it.
+  - recv: set cli complete-on-space off
+    send: "set cli complete-on-space off\r\nDisabling complete-on-space\r\n\r\nadmin@edge-rtr>"
   - recv: set cli screen-length 0
     send: "set cli screen-length 0\r\nScreen length set to 0\r\n\r\nadmin@edge-rtr>"
   - recv: set cli screen-width 0
