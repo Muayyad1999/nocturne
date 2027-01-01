@@ -304,6 +304,22 @@ async fn a_port_that_is_gone_takes_its_alert_and_its_wait_with_it() {
     assert!(would_raise(&harness.app, RULE).await.is_empty());
 }
 
+/// Nobody having read which ports there are is not the same as there being
+/// none: what was measured is then all there is to go by.
+#[tokio::test(start_paused = true)]
+async fn without_a_list_of_the_ports_a_rule_is_tried_on_what_was_measured() {
+    let (harness, id) = switch().await;
+    at_once(&harness.app).await;
+    minute(&harness, &id, 36, 0).await;
+    assert_eq!(would_raise(&harness.app, RULE).await, [about(IN, 36.0)]);
+    harness
+        .app
+        .store()
+        .with(|conn| conn.execute("DELETE FROM monitor_interfaces", []))
+        .unwrap();
+    assert_eq!(would_raise(&harness.app, RULE).await, [about(IN, 36.0)]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn after_a_restart_the_alert_stands_and_a_wait_begins_again() {
     let (harness, id) = switch().await;

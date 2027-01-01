@@ -294,7 +294,9 @@ test.describe('the filter of the interfaces', () => {
     await expect(page.getByText('Nothing needs a look')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Look among all' }).click();
-    await expect(page.getByRole('cell', { name: /Loopback/ }).first()).toBeVisible();
+    // A port by its name: the empty table quotes the typed word in a cell too.
+    await expect(page.getByRole('cell', { name: /Loopback\d/ }).first()).toBeVisible();
+    await expect(page.getByRole('switch', { name: 'Needs a look' })).not.toBeChecked();
     await expect(page.getByRole('searchbox', { name: 'Search interfaces' })).toHaveValue('Loopback');
 
     expect(console.messages, backend.log()).toEqual([]);

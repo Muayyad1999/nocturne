@@ -141,6 +141,13 @@ async fn one_device_that_rejects_a_command_does_not_spoil_the_others() {
         (nocturne_app::jobs::JobState::Failed, Some("all 2 failed")),
         "a run that worked on no device has not succeeded"
     );
+    let said: Vec<&str> = job
+        .log
+        .iter()
+        .filter(|line| line.level == "error")
+        .filter_map(|line| line.device_id.as_deref())
+        .collect();
+    assert_eq!(said.len(), 2, "once for each device: {:?}", job.log);
     assert_eq!(
         job.result.expect("the tally is kept")["run_id"],
         json!(run_id)

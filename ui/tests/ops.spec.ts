@@ -652,11 +652,15 @@ test('a job that did not work for every device is not drawn as one that went wel
     address: '192.0.2.9',
     transport: 'none',
   });
+  // The first switch was powered off to raise the alert; this one answers.
+  await rpc('labs.node.add', { lab_id: world.labId, model: 'switch', name: 'SW9' });
   try {
-    const all = await rpc<{ job_id: string }>('collect.run', { device_ids: [world.switchId], kinds: ['facts'] });
+    const devices = await rpc<{ id: string; name: string }[]>('devices.list');
+    const answers = devices.find((device) => device.name === 'Ops/SW9')?.id ?? '';
+    const all = await rpc<{ job_id: string }>('collect.run', { device_ids: [answers], kinds: ['facts'] });
     expect(await finished(rpc, all.job_id)).toBe('succeeded');
     const some = await rpc<{ job_id: string }>('collect.run', {
-      device_ids: [world.switchId, ghost.id],
+      device_ids: [answers, ghost.id],
       kinds: ['facts'],
     });
     expect(await finished(rpc, some.job_id)).toBe('succeeded');
@@ -671,6 +675,7 @@ test('a job that did not work for every device is not drawn as one that went wel
     await openApp(page, `/ops/jobs?job=${some.job_id}`, { backend });
     await expect(page.getByRole('dialog').locator('[data-tone="warn"]').first()).toHaveText('succeeded');
   } finally {
+    await rpc('labs.node.remove', { lab_id: world.labId, node: 'SW9' });
     await rpc('devices.delete', { ids: [ghost.id] });
   }
   expect(console.messages).toEqual([]);

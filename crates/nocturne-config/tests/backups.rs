@@ -805,7 +805,9 @@ async fn a_radio_that_reads_with(config: &str) -> Lab {
 
 /// Why the one device of `lab` could not be backed up.
 async fn why_it_failed(lab: &Lab) -> String {
-    let result = backup_device(lab, "AP1").await;
+    let job = backup(lab, json!({})).await.expect("the job starts");
+    assert_eq!(job.state, JobState::Failed, "a backup of nothing");
+    let result = job.result.expect("the tally is kept");
     assert_eq!(result["backed_up"], 0, "{result}");
     let failed = result["failed"].as_array().expect("failed");
     assert_eq!(failed.len(), 1, "{result}");
