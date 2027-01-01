@@ -6,9 +6,141 @@
 //! person would have read, incrementally, so the driver can look for a prompt
 //! on the line still being drawn.
 
+/// Bytes that arrive in pieces, as text.
+///
+/// A device's output is cut wherever a packet, a serial read or a channel
+/// window ends, which is as often as not inside a letter of more than one
+/// byte. Decoding each piece on its own turns both halves of that letter into
+/// replacement characters; this keeps the first half until the rest is here.
+///
+/// A console that breaks a long line at its right edge may count bytes and do
+/// the same (RouterOS 7 does, in comments): the letter goes on behind the line
+/// break. It is put together in front of it. No text has a line break inside a
+/// letter, so nothing else can be meant.
+#[derive(Debug, Default)]
+pub struct Utf8Pieces {
+    /// The start of a letter whose rest has not arrived, and the line break it
+    /// was cut by: seven bytes at most.
+    held: Vec<u8>,
+}
+
+impl Utf8Pieces {
+    pub fn new() -> Utf8Pieces {
+        Utf8Pieces::default()
+    }
+
+    /// The text this piece completes. Bytes that are not UTF-8 whatever
+    /// follows them become U+FFFD at once.
+    pub fn push(&mut self, data: &[u8]) -> String {
+        let joined;
+        let data = if self.held.is_empty() {
+            data
+        } else {
+            self.held.extend_from_slice(data);
+            joined = std::mem::take(&mut self.held);
+            &joined
+        };
+        let mut text = String::with_capacity(data.len());
+        let mut at = 0;
+        while at < data.len() {
+            match std::str::from_utf8(&data[at..]) {
+                Ok(rest) => {
+                    text.push_str(rest);
+                    break;
+                }
+                Err(error) => {
+                    let bad = at + error.valid_up_to();
+                    text.push_str(&String::from_utf8_lossy(&data[at..bad]));
+                    match cut_letter(&data[bad..]) {
+                        Cut::Here { letter, length } => {
+                            text.push(letter);
+                            text.push_str("\r\n");
+                            at = bad + length;
+                        }
+                        Cut::Open => {
+                            self.held = data[bad..].to_vec();
+                            break;
+                        }
+                        Cut::No => {
+                            text.push(char::REPLACEMENT_CHARACTER);
+                            // At the end an unfinished start is held, above.
+                            at = bad + error.error_len().unwrap_or(1);
+                        }
+                    }
+                }
+            }
+        }
+        text
+    }
+
+    /// Nothing more comes: a letter that was never finished is shown as the
+    /// damage it is.
+    pub fn finish(&mut self) -> String {
+        String::from_utf8_lossy(&std::mem::take(&mut self.held)).into_owned()
+    }
+}
+
+/// What the bytes at a place where UTF-8 breaks off are.
+enum Cut {
+    /// One letter with a line break inside it, over this many bytes.
+    Here { letter: char, length: usize },
+    /// The start of a letter, which the next bytes may still complete.
+    Open,
+    /// Nothing of the kind.
+    No,
+}
+
+fn cut_letter(data: &[u8]) -> Cut {
+    let mut letter: Vec<u8> = Vec::with_capacity(4);
+    let mut at = 0;
+    // The bytes of the letter in front of the break, then those behind it.
+    // The decoder knows which starts are possible at all (`E0 80` is not,
+    // `E0 A0` is): an error without a length means that more is needed.
+    let more_needed = |byte: u8, letter: &mut Vec<u8>| {
+        letter.push(byte);
+        match std::str::from_utf8(letter) {
+            Ok(_) => Some(false),
+            Err(error) if error.error_len().is_none() => Some(true),
+            Err(_) => None,
+        }
+    };
+    let mut broken = false;
+    while let Some(byte) = data.get(at) {
+        if !broken && !letter.is_empty() && *byte == b'\r' {
+            match data.get(at + 1) {
+                Some(b'\n') => {
+                    broken = true;
+                    at += 2;
+                    continue;
+                }
+                Some(_) => return Cut::No,
+                None => return Cut::Open,
+            }
+        }
+        match more_needed(*byte, &mut letter) {
+            Some(true) => at += 1,
+            // Whole without a break never gets here: the decoder took it.
+            Some(false) => {
+                let text = std::str::from_utf8(&letter).unwrap_or_default();
+                return match text.chars().next() {
+                    Some(letter) if broken => Cut::Here {
+                        letter,
+                        length: at + 1,
+                    },
+                    _ => Cut::No,
+                };
+            }
+            None => return Cut::No,
+        }
+    }
+    Cut::Open
+}
+
 /// An incremental terminal-to-text converter.
 #[derive(Default)]
 pub struct Screen {
+    /// A letter cut in two by the edge of a piece.
+    pieces: Utf8Pieces,
     /// Completed lines not yet taken by the caller.
     done: Vec<String>,
     line: Vec<char>,
@@ -36,22 +168,39 @@ impl Screen {
         Screen::default()
     }
 
-    /// Feed more output. Text is decoded as UTF-8, falling back to Latin-1
-    /// style replacement for invalid bytes.
+    /// Feed more output. Text is decoded as UTF-8, with replacement
+    /// characters for invalid bytes; a letter may arrive in several pieces.
     pub fn feed(&mut self, data: &[u8]) {
-        for ch in String::from_utf8_lossy(data).chars() {
-            self.feed_char(ch);
-        }
+        let text = self.pieces.push(data);
+        self.feed_text(&text);
     }
 
     pub fn feed_str(&mut self, text: &str) {
+        // What was held cannot be finished by text that is whole already.
+        let held = self.pieces.finish();
+        self.feed_text(&held);
+        self.feed_text(text);
+    }
+
+    fn feed_text(&mut self, text: &str) {
         for ch in text.chars() {
             self.feed_char(ch);
         }
     }
 
-    /// Lines completed since the last call.
+    /// Lines completed since the last call, without the blanks at their ends.
     pub fn take_lines(&mut self) -> Vec<String> {
+        let mut lines = std::mem::take(&mut self.done);
+        for line in &mut lines {
+            line.truncate(line.trim_end().len());
+        }
+        lines
+    }
+
+    /// Lines completed since the last call, with every blank the device wrote.
+    /// Where a console breaks a long line itself, a blank at the end of one is
+    /// the only sign that the next begins a new word.
+    pub fn take_lines_verbatim(&mut self) -> Vec<String> {
         std::mem::take(&mut self.done)
     }
 
@@ -68,10 +217,12 @@ impl Screen {
 
     /// Finish: completed lines plus whatever is on the current line.
     pub fn finish(mut self) -> Vec<String> {
+        let held = self.pieces.finish();
+        self.feed_text(&held);
         if !self.line.is_empty() {
             self.commit_line();
         }
-        self.done
+        self.take_lines()
     }
 
     fn feed_char(&mut self, ch: char) {
@@ -121,7 +272,7 @@ impl Screen {
 
     fn commit_line(&mut self) {
         let text: String = self.line.iter().collect();
-        self.done.push(text.trim_end().to_string());
+        self.done.push(text);
         self.line.clear();
         self.column = 0;
     }
@@ -248,5 +399,79 @@ mod tests {
     #[test]
     fn tabs_and_control_bytes() {
         assert_eq!(clean(b"a\tb\x00\x07c\r\n"), "a       bc");
+    }
+
+    /// An Arabic interface name, an emoji and a euro sign, as a router prints
+    /// them, with the letters of two, three and four bytes cut everywhere.
+    #[test]
+    fn a_letter_cut_by_the_edge_of_a_piece_is_read_whole() {
+        let text = "0 R name=\"جسر-طابعة\" comment=\"10 € 📡\"\r\n[admin@كلية] > ";
+        let bytes = text.as_bytes();
+        let whole = clean(bytes);
+        assert!(whole.contains("جسر-طابعة") && whole.contains("10 € 📡"));
+        for first in 0..=bytes.len() {
+            for second in first..=bytes.len() {
+                let mut screen = Screen::new();
+                screen.feed(&bytes[..first]);
+                screen.feed(&bytes[first..second]);
+                screen.feed(&bytes[second..]);
+                assert_eq!(screen.finish().join("\n"), whole, "{first}, {second}");
+            }
+        }
+        let mut screen = Screen::new();
+        bytes.iter().for_each(|byte| screen.feed(&[*byte]));
+        assert_eq!(screen.finish().join("\n"), whole);
+    }
+
+    #[test]
+    fn bytes_that_are_no_letter_are_shown_as_damage_and_swallow_nothing() {
+        // Latin-1 `\xfc` and a lone continuation byte, byte by byte.
+        let mut pieces = Utf8Pieces::new();
+        let text: String = b"b\xfcro \x80 \xe2\x28 ok"
+            .iter()
+            .map(|byte| pieces.push(&[*byte]))
+            .collect();
+        assert_eq!(text, "b\u{fffd}ro \u{fffd} \u{fffd}( ok");
+        assert_eq!(pieces.finish(), "");
+        // The output ends inside a letter.
+        assert_eq!(pieces.push(b"end \xd8"), "end ");
+        assert_eq!(pieces.finish(), "\u{fffd}");
+        // The prompt is not waited for because of a letter still open.
+        let mut screen = Screen::new();
+        screen.feed(b"R1# \xd8");
+        assert_eq!(screen.current_line(), "R1#");
+    }
+
+    /// What RouterOS 7.16.2 does with a comment longer than its console is
+    /// wide (recorded from a CHR on 1 January 2027): it counts bytes, and the
+    /// line break stands inside a letter.
+    #[test]
+    fn a_letter_with_the_consoles_line_break_inside_it_is_put_together() {
+        let sent = b" 0 R ;;; \xd8\xb7\xd8\r\n\xa7\xd8\xa8\r\n     name=\"x\" \r\n";
+        let expected = vec![" 0 R ;;; \u{637}\u{627}", "\u{628}", "     name=\"x\""];
+        assert_eq!(clean(sent), expected.join("\n"));
+        for cut in 0..sent.len() {
+            let mut screen = Screen::new();
+            screen.feed(&sent[..cut]);
+            screen.feed(&sent[cut..]);
+            assert_eq!(screen.finish(), expected, "cut at {cut}");
+        }
+        // Nothing else is moved over a line break.
+        for (sent, expected) in [
+            (&b"caf\xe9\r\nname"[..], "caf\u{fffd}\nname"),
+            (b"x\xd8\r\xa7", "\u{fffd}\u{fffd}"),
+            (b"a\xe2\x82\r\n\xac b", "a\u{20ac}\n b"),
+        ] {
+            assert_eq!(clean(sent), expected, "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn blanks_at_the_end_of_a_line_are_kept_for_who_asks() {
+        let mut screen = Screen::new();
+        screen.feed(b"word \r\nnext\r\n");
+        assert_eq!(screen.take_lines_verbatim(), vec!["word ", "next"]);
+        screen.feed(b"word \r\nnext\r\n");
+        assert_eq!(screen.take_lines(), vec!["word", "next"]);
     }
 }

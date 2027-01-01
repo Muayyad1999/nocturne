@@ -132,12 +132,12 @@ pub trait Runner: Send {
 
 #[async_trait]
 impl Runner for CliSession {
-    /// Runs the command with [`CliSession::exec`]. Output that matches one of
+    /// Runs the command with [`CliSession::exec_verbatim`]. Output that matches one of
     /// the platform's error patterns becomes [`DriverError::Rejected`], whose
     /// error is the output from that line on: a listing that holds such a line
     /// in a comment goes on after it, and a refusal does not.
     async fn run(&mut self, command: &str) -> Result<String, DriverError> {
-        let output = self.exec(command).await?;
+        let output = self.exec_verbatim(command).await?;
         match output.error {
             Some(error) => {
                 let from = output

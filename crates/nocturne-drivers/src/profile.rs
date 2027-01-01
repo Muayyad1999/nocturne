@@ -167,6 +167,11 @@ pub struct Cli {
     /// Lines the device prints by itself at any moment (log messages on a
     /// console line). When they follow the prompt, the prompt still counts.
     pub unsolicited: Vec<String>,
+    /// The console breaks a line longer than the terminal itself, also inside
+    /// a word. What the collectors read then keeps the blanks at the ends of
+    /// lines: they tell a break between two words from one inside a word.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wraps_lines: bool,
     /// Seconds without output before a command is considered hung.
     pub timeout_s: u64,
 }
@@ -186,6 +191,7 @@ impl Default for Cli {
             errors: Vec::new(),
             answers: Vec::new(),
             unsolicited: Vec::new(),
+            wraps_lines: false,
             timeout_s: 30,
         }
     }
