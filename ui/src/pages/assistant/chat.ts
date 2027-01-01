@@ -25,170 +25,190 @@ export const useCurrentChat = create<CurrentChatState>((set) => ({
   setChatId: (chatId) => set({ chatId }),
 }));
 
-const EMPTY: ChatSnapshot = {
-  messages: [],
-  pendingUser: null,
-  live: null,
-  gap: false,
-  seq: 0,
-};
-
-export interface LiveChat {
+/** What is known of one chat. */
+export interface ChatState {
   /** The chat as the backend last described it, with its running turn. */
   view: AiChatView | null;
   snapshot: ChatSnapshot;
   /** The first read has not answered yet. */
   loading: boolean;
+  /** The last read failed. What was read before it is still here. */
   error: RpcError | null;
-  /** Read the chat again (what Retry does). */
-  reload: () => void;
-  /** Tell the transcript that `ai.send` was accepted. */
-  sent: (turnId: string, text: string) => void;
 }
 
+const EMPTY: ChatSnapshot = { messages: [], pendingUser: null, live: null, gap: false };
+const UNREAD: ChatState = { view: null, snapshot: EMPTY, loading: true, error: null };
+const NO_CHAT: ChatState = { ...UNREAD, loading: false };
+
+export interface Following {
+  /** Read the chat again (what Retry does). */
+  reload(): void;
+  /** Tell the transcript that `ai.send` was accepted. */
+  sent(turnId: string, text: string): void;
+  stop(): void;
+}
+
+/** Nothing has been heard for this long while a turn is said to be running: ask. */
+export const QUIET_MS = 2_000;
+
 /**
- * Follows one chat: subscribes **first**, then reads it, then drops whatever
- * the read already covered (`stream.ts`). A gap in `seq`, the end of a turn
- * and the event stream coming back each cause another read.
+ * Follows one chat until it is stopped: subscribes **first**, then reads it,
+ * so nothing that happens while the read is in flight is lost (`stream.ts`).
+ * A gap in `seq`, the end of a turn, events the backend left out and the
+ * event stream coming back each cause another read.
  */
-export function useLiveChat(chatId: string | null): LiveChat {
-  const [snapshot, setSnapshot] = useState<ChatSnapshot>(EMPTY);
-  const [view, setView] = useState<AiChatView | null>(null);
-  const [error, setError] = useState<RpcError | null>(null);
-  const [loading, setLoading] = useState(Boolean(chatId));
-  const streamRef = useRef<ChatStream | null>(null);
-  const reloadRef = useRef<() => void>(() => {});
-  const connection = useConnection((state) => state.state);
-  const wasOnline = useRef(connection === 'online');
+export function followChat(chatId: string, show: (state: ChatState) => void): Following {
+  const stream = new ChatStream();
+  let state = UNREAD;
+  let live = true;
+  let lastHeard = Date.now();
 
-  useEffect(() => {
-    if (!chatId) {
-      streamRef.current = null;
-      setSnapshot(EMPTY);
-      setView(null);
-      setError(null);
-      setLoading(false);
-      return;
-    }
+  const update = (change: Partial<ChatState>) => {
+    state = { ...state, ...change, snapshot: stream.snapshot() };
+    show(state);
+  };
 
-    const stream = new ChatStream();
-    streamRef.current = stream;
-    let live = true;
-    setSnapshot(EMPTY);
-    setView(null);
-    setError(null);
-    setLoading(true);
+  let reading = false;
+  let readAgain = false;
+  let asked = 0;
 
-    let reading = false;
-    let readAgain = false;
-    let lastHeard = Date.now();
-    let pendingTurn: string | null = null;
-    const read = () => {
-      // A read asked for while one is in flight is not dropped: the answer in
-      // flight was computed before the event that asked, so it cannot settle
-      // it.
-      if (reading) {
-        readAgain = true;
-        return;
-      }
-      reading = true;
+  /** Asks now. Only the answer to the newest question counts. */
+  const ask = () => {
+    asked += 1;
+    const mine = asked;
+    const current = () => live && mine === asked;
+    reading = true;
+    readAgain = false;
+    lastHeard = Date.now();
+    void rpc<AiChatView>('ai.chats.get', { id: chatId })
+      .then(
+        (view) => {
+          if (!current()) return;
+          stream.attach(view);
+          update({ view, error: null, loading: false });
+        },
+        (error: RpcError) => {
+          if (current()) update({ error, loading: false });
+        },
+      )
+      .finally(() => {
+        if (!current()) return;
+        reading = false;
+        if (readAgain) ask();
+      });
+  };
+
+  const read = () => {
+    // A read asked for while one is in flight is not dropped: the answer in
+    // flight was computed before the event that asked, so it cannot settle
+    // it.
+    if (reading) readAgain = true;
+    else ask();
+  };
+
+  /**
+   * Events went by that nobody here was told of. The read in flight, if there
+   * is one, is given up rather than waited for: it was asked before the hole,
+   * and one that was asked over a connection that has since died may not be
+   * answered for minutes.
+   */
+  const missed = () => {
+    stream.detach();
+    ask();
+  };
+
+  // Subscribe before the read, so nothing that happens while it is in flight
+  // is lost.
+  const stops = [
+    subscribe<AiEventEnvelope>('ai.event', ({ payload }) => {
+      if (payload.chat_id !== chatId) return;
       lastHeard = Date.now();
-      stream.clearGap();
-      void rpc<AiChatView>('ai.chats.get', { id: chatId })
-        .then((answer) => {
-          if (!live) return;
-          pendingTurn = answer.chat.pending_turn ?? null;
-          stream.attach(answer);
-          setView(answer);
-          setError(null);
-          setLoading(false);
-          setSnapshot(stream.snapshot());
-        })
-        .catch((failure: RpcError) => {
-          if (!live) return;
-          setError(failure);
-          setLoading(false);
-        })
-        .finally(() => {
-          reading = false;
-          if (live && readAgain) {
-            readAgain = false;
-            read();
-          }
-        });
-    };
-    reloadRef.current = read;
+      stream.receive(payload);
+      update({});
+      // A turn that has just ended, or an event we were not there for, is
+      // only settled by reading the chat back.
+      if (payload.event.type === 'done' || state.snapshot.gap) read();
+    }),
+    // A message was stored, or the chat was renamed or deleted elsewhere.
+    subscribe<{ id: string }>('ai.chats.changed', ({ payload }) => {
+      if (payload.id === chatId) read();
+    }),
+    // The server drops events for a window that has fallen too far behind,
+    // and says so on the same socket, which stays open: nothing reconnects.
+    // The numbers show the hole once another event of this chat arrives. When
+    // the end of a turn was the last there was to hear, none ever does.
+    subscribe('events.lagged', missed),
+    // The stream can drop and come back without a single event arriving (a
+    // turn that ended while the socket was down). Taken from the store, not
+    // from a render: what comes down the new socket must find the window
+    // already knowing that it was not listening.
+    useConnection.subscribe((connection, previous) => {
+      if (connection.state === 'online' && previous.state !== 'online') missed();
+    }),
+  ];
 
-    const publish = () => {
-      if (!live) return;
-      lastHeard = Date.now();
-      const current = stream.snapshot();
-      setSnapshot(current);
-      // A turn that has just ended, or an event we were not there for, is only
-      // settled by reading the chat back.
-      if (current.gap || current.live?.running === false) read();
-    };
+  /*
+   * What no event announces is found by asking. While a turn is running, by
+   * the backend's word or by its events, or the numbers say that something is
+   * missing, and nothing is arriving, read the chat again. Nothing else
+   * repeats a read that failed, and the question a turn is waiting on is not
+   * on the screen before the chat has been read.
+   */
+  const watchdog = setInterval(() => {
+    if (reading || Date.now() - lastHeard < QUIET_MS) return;
+    if (state.view?.chat.pending_turn || stream.answering || state.snapshot.gap) read();
+  }, 1_000);
 
-    /*
-     * A watchdog for the one case the sequence numbers cannot cover.
-     * `ai.chats.get` reads the stored messages and the sequence number one
-     * after the other, so a turn that finishes in between is answered with a
-     * `seq` ahead of the messages: every event of that turn then counts as
-     * already covered and the transcript stays empty for ever. While the
-     * chat says a turn is running and nothing is arriving, read it again.
-     */
-    const QUIET_MS = 2_000;
-    const watchdog = setInterval(() => {
-      if (!live || reading) return;
-      if (Date.now() - lastHeard < QUIET_MS) return;
-      // Only while the backend says something should be happening.
-      if (!pendingTurn) return;
-      read();
-    }, 1_000);
+  ask();
 
-    // Subscribe before the read, so nothing that happens while it is in
-    // flight is lost: those events are held and applied on top of the answer.
-    const unsubscribeEvents = subscribe<AiEventEnvelope>('ai.event', (message) => {
-      if (message.payload.chat_id !== chatId) return;
-      stream.receive(message.payload);
-      publish();
-    });
-    // A rename or a delete elsewhere changes the header of this chat.
-    const unsubscribeChats = subscribe<{ id: string }>('ai.chats.changed', (message) => {
-      if (message.payload.id === chatId) read();
-    });
-    read();
-
-    return () => {
+  return {
+    reload: read,
+    sent(turnId, text) {
+      stream.sent(turnId, text);
+      update({});
+    },
+    stop() {
       live = false;
       clearInterval(watchdog);
-      unsubscribeEvents();
-      unsubscribeChats();
+      for (const stop of stops) stop();
+    },
+  };
+}
+
+export interface LiveChat extends ChatState {
+  /** Read the chat again (what Retry does). */
+  reload: () => void;
+  /**
+   * Tell the transcript that `ai.send` was accepted for a chat. The chat is
+   * named because the call takes a while, and the window may be showing
+   * another one by the time it is answered.
+   */
+  sent: (chatId: string, turnId: string, text: string) => void;
+}
+
+/** The chat `chatId`, live. */
+export function useLiveChat(chatId: string | null): LiveChat {
+  const [shown, setShown] = useState<{ chatId: string | null; state: ChatState }>({ chatId: null, state: NO_CHAT });
+  const following = useRef<{ chatId: string; chat: Following } | null>(null);
+
+  useEffect(() => {
+    if (!chatId) return;
+    const chat = followChat(chatId, (state) => setShown({ chatId, state }));
+    following.current = { chatId, chat };
+    return () => {
+      following.current = null;
+      chat.stop();
     };
   }, [chatId]);
 
-  // The stream can drop and come back without a single event arriving (a turn
-  // that ended while the socket was down). Coming back online is the signal.
-  useEffect(() => {
-    const online = connection === 'online';
-    if (online && !wasOnline.current) {
-      streamRef.current?.detach();
-      reloadRef.current();
-    }
-    wasOnline.current = online;
-  }, [connection]);
-
+  // Until the chat just chosen has something to show, not a frame of the one
+  // before it: an approval card would send its answer to the wrong chat.
+  const state = shown.chatId === chatId ? shown.state : chatId ? UNREAD : NO_CHAT;
   return {
-    view,
-    snapshot,
-    loading,
-    error,
-    reload: () => reloadRef.current(),
-    sent: (turnId, text) => {
-      const stream = streamRef.current;
-      if (!stream) return;
-      stream.sent(turnId, text);
-      setSnapshot(stream.snapshot());
+    ...state,
+    reload: () => following.current?.chat.reload(),
+    sent: (id, turnId, text) => {
+      if (following.current?.chatId === id) following.current.chat.sent(turnId, text);
     },
   };
 }

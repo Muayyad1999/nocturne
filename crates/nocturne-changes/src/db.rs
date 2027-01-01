@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::compare;
 use crate::model::{
-    Change, ChangeState, ChangeSummary, DeviceSummary, GuardPlan, Origin, RiskLevel,
+    Change, ChangeState, ChangeSummary, DeviceSummary, GuardPlan, Origin, RiskLevel, Step, Target,
+    TargetState,
 };
 
 pub const COLLECTION: &str = "changes";
@@ -82,6 +83,14 @@ pub fn guard_cancelled(app: &App, device_id: &str) {
     if let Err(err) = app.store().delete(GUARDS, device_id) {
         tracing::error!(%err, device_id, "a cancelled dead-man switch could not be recorded");
     }
+}
+
+/// What is kept of a device's switch, whether or not its time has passed.
+pub fn guard_on_record(app: &App, device_id: &str) -> Option<ArmedGuard> {
+    app.store().get(GUARDS, device_id).unwrap_or_else(|err| {
+        tracing::error!(%err, device_id, "what is kept of a dead-man switch cannot be read");
+        None
+    })
 }
 
 /// A switch an earlier change left armed on a device, still to fire.
@@ -320,73 +329,133 @@ pub fn claim(app: &App, change: &Change, what: &str) -> AppResult<Claim> {
     })
 }
 
+/// What the step says that stands for what nobody lived to write down. It is
+/// named `apply`, which is what makes the device one that can be undone.
+const NOT_KNOWN: &str = "nothing was written down after this began: how much of the change the device took is not known";
+
+/// Write into a device's result that nobody works on it any more (`how`), and
+/// whether the device may hold some of the change. Says whether it does.
+pub(crate) fn interrupted(app: &App, change_id: &str, target: &mut Target, how: &str) -> bool {
+    let device = inventory::get(app, &target.device_id)
+        .map(|device| device.name)
+        .unwrap_or_else(|_| target.device_id.clone());
+    let result = target.result.get_or_insert_with(Default::default);
+    match result.state {
+        TargetState::Applying => {}
+        // `apply::run` stamps every device before it starts on the first, and
+        // each writes itself `applying` before anything is sent to it. Without
+        // the stamp the record is from before that was so, and says nothing.
+        TargetState::Pending if result.started_at > 0 => {
+            result.state = TargetState::Skipped;
+            result.finished_at = Some(now_ms());
+            result.error = Some(format!(
+                "{how}, before anything was sent to `{device}`: this change did not touch it"
+            ));
+            return false;
+        }
+        TargetState::Pending => {}
+        _ => return false,
+    }
+    // The apply it died in may have armed the device's switch, and nobody is
+    // there to cancel it any more. One from an earlier run of the same change
+    // is not that one, unless it has still to fire: the clock may have been
+    // set back in between, and a switch that runs is never left unsaid.
+    let armed = guard_on_record(app, &target.device_id).filter(|armed| {
+        armed.change_id == change_id
+            && (armed.armed_at >= result.started_at || armed.fires_at() > now_ms())
+    });
+    result.steps.push(Step {
+        name: "apply".into(),
+        ok: false,
+        detail: NOT_KNOWN.into(),
+        at: now_ms(),
+    });
+    result.finished_at = Some(now_ms());
+    let check = format!(
+        "{how}, while it was working on `{device}`: check it, its configuration may be half-changed, and nothing says that it was saved"
+    );
+    let back = match result.before_version_id {
+        Some(id) => format!(
+            ". What it held before is kept as version {id}: \"Roll back…\" on this change works out the way back from what it holds now"
+        ),
+        None => String::new(),
+    };
+    result.state = if armed.is_some() {
+        TargetState::GuardFired
+    } else {
+        TargetState::Failed
+    };
+    result.error = Some(match armed {
+        None => format!("{check}{back}."),
+        Some(armed) => format!(
+            "{check}{back}. {}",
+            crate::apply::left_behind(&device, &armed)
+        ),
+    });
+    true
+}
+
+/// Close a change nobody is applying any more: every device that was not done
+/// with says what is known of it. Gives back the devices to look at.
+pub(crate) fn abandon(app: &App, change: &mut Change, how: &str) -> AppResult<Vec<String>> {
+    let names = device_names(app, change);
+    let change_id = change.id.clone();
+    let mut to_check = Vec::new();
+    for target in &mut change.targets {
+        if interrupted(app, &change_id, target, how) {
+            to_check.extend(names.get(&target.device_id).cloned());
+        }
+    }
+    change.state = match crate::apply::outcome(change) {
+        // Nobody cancelled it, and it may be planned again.
+        ChangeState::Cancelled => ChangeState::Failed,
+        state => state,
+    };
+    change.job_id = None;
+    save(app, change)?;
+    // What an undo had put back by then is put back.
+    crate::rollback::undone(app, change);
+    app.audit(
+        "changes.interrupted",
+        None,
+        format!(
+            "Change `{}` was interrupted. {how}{}",
+            change.title,
+            if to_check.is_empty() {
+                ": no device was being changed at that moment".to_string()
+            } else {
+                format!(" — check these devices: {}", to_check.join(", "))
+            }
+        ),
+        serde_json::json!({"change_id": change.id, "devices": to_check}),
+    );
+    Ok(to_check)
+}
+
 /// Changes left `applying` by a process that stopped: nobody is driving them
-/// any more, so they are failed with a message naming the devices to check.
+/// any more, so they are closed, naming the devices to check.
+///
+/// Each by itself: a record that cannot be read, or written, must not keep
+/// the others from being told.
 pub fn recover_interrupted(app: &App) -> AppResult<usize> {
-    let changes: Vec<Change> = app.store().list(COLLECTION)?;
+    let changes: Vec<serde_json::Value> = app.store().list(COLLECTION)?;
     let mut recovered = 0;
-    for mut change in changes
-        .into_iter()
-        .filter(|change| change.state == ChangeState::Applying)
-    {
-        let names = device_names(app, &change);
-        let unfinished: Vec<String> = change
-            .targets
-            .iter()
-            .filter(|target| {
-                target.result.as_ref().is_none_or(|result| {
-                    matches!(
-                        result.state,
-                        crate::model::TargetState::Applying | crate::model::TargetState::Pending
-                    )
-                })
-            })
-            .filter_map(|target| names.get(&target.device_id).cloned())
-            .collect();
-        let message = if unfinished.is_empty() {
-            "Nocturne was closed during the apply — check these devices".to_string()
-        } else {
-            format!(
-                "Nocturne was closed during the apply — check these devices: {}",
-                unfinished.join(", ")
-            )
-        };
-        for target in &mut change.targets {
-            let result = target.result.get_or_insert_with(Default::default);
-            if matches!(
-                result.state,
-                crate::model::TargetState::Applying | crate::model::TargetState::Pending
-            ) {
-                result.state = crate::model::TargetState::Failed;
-                result.finished_at = Some(now_ms());
-                // The apply it died in armed the device's switch, and nobody
-                // is there to cancel it any more.
-                let armed = app
-                    .store()
-                    .get::<ArmedGuard>(GUARDS, &target.device_id)?
-                    .filter(|armed| armed.change_id == change.id);
-                result.error = Some(match armed {
-                    None => message.clone(),
-                    Some(armed) => {
-                        let device = names
-                            .get(&target.device_id)
-                            .cloned()
-                            .unwrap_or_else(|| target.device_id.clone());
-                        format!("{message}. {}", crate::apply::left_behind(&device, &armed))
-                    }
-                });
+    for stored in changes {
+        if stored["state"] != ChangeState::Applying.as_str() {
+            continue;
+        }
+        let id = stored["id"].as_str().unwrap_or_default().to_string();
+        let closed = serde_json::from_value::<Change>(stored)
+            .map_err(AppError::from)
+            .and_then(|mut change| {
+                abandon(app, &mut change, "Nocturne was closed during the apply")
+            });
+        match closed {
+            Ok(_) => recovered += 1,
+            Err(err) => {
+                tracing::error!(%err, change_id = id, "an interrupted change could not be closed");
             }
         }
-        change.state = ChangeState::Failed;
-        change.job_id = None;
-        save(app, &mut change)?;
-        app.audit(
-            "changes.interrupted",
-            None,
-            format!("Change `{}` was interrupted: {message}", change.title),
-            serde_json::json!({"change_id": change.id, "devices": unfinished}),
-        );
-        recovered += 1;
     }
     Ok(recovered)
 }

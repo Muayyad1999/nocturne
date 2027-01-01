@@ -51,6 +51,13 @@ function Blocks({ blocks }: { blocks: readonly LiveBlock[] }) {
             return <ToolStep key={block.call_id} block={block} />;
           case 'notice':
             return <Notice key={key}>{block.text}</Notice>;
+          case 'missed':
+            return (
+              <Notice key={key}>
+                Some of this answer did not reach this window. The engine has all of it, and it
+                appears here when the turn ends.
+              </Notice>
+            );
           case 'error':
             return (
               <Notice key={key} tone="crit">

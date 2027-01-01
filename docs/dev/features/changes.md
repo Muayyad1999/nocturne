@@ -99,7 +99,7 @@ struct Approval { by, at, plan_hashes: Vec<String>, note, confirmed_devices: Vec
 struct TargetResult {                                 // nothing in here holds a secret value: `<hidden>` stands where one was
     state: pending|applying|applied|failed|rolled_back|rollback_failed|skipped|guard_fired, // guard_fired: the dead-man switch will fire and take the change away
     started_at, finished_at,
-    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup
+    steps: Vec<Step { name, ok, detail, at }>,       // connect, drift check, snapshot, backup, arm guard, apply, verify, rollback, reconnect, guard, disarm guard, save, final backup; `record` where it could not be written down that the device is being changed
     sent: Vec<CommandOutput>,                         // every configuration line that was sent with the device's answer, values hidden (the planned lines are whole in the plan)
     failed_line: Option<usize>, error: Option<String>,
     before_version_id: Option<i64>, after_version_id: Option<i64>,
@@ -344,14 +344,26 @@ what the change is predicted from and goes back to:
   hash;
 * a read that fails, or is only partly good, refuses the plan ("they could
   not be read on their own … without them this can be neither checked nor
-  undone"): that a device shows none is not that it has none. So does a line
-  that what is read says nothing about (`remote-span` in a VLAN), which would
-  be missing whatever the device made of it, and be taken away by the undo
-  where it had been there before;
+  undone"): that a device shows none is not that it has none. An answer
+  without the rows every such device has (`config.apart.always`: VLAN 1 and
+  VLAN 1005) is such a read, whatever it says instead. A line that what is
+  read says nothing about (`remote-span` in a VLAN) refuses the plan as well:
+  it would be missing whatever the device made of it, and be taken away by the
+  undo where it had been there before;
 * the reload of a dead-man switch does not undo it, because it is saved apart
   too: the switch's `effect` says that it may stay as it is then;
+* a section every such device has and no configuration of it shows
+  (`config.apart.fixed`: VLAN 1 and 1002 to 1005) is in no change, by itself
+  or in a line for several: the plan is refused, on a device that prints the
+  others too, because what the change did to it would be seen by nobody;
 * an undo on demand has what the device kept apart before the original change
   in its intent (`apart`), and goes back to that as well;
+* an exact configuration that says nothing of it, where the device prints it
+  now and the lines that decide that (`vtp mode`) are not the same in both,
+  does not say that there was none. What the device has of it stays as it is,
+  and the plan says so. The undo of a change to a time server would else
+  remove every VLAN of a switch that somebody has since set to VTP
+  transparent mode;
 * a plan made before plans had this is refused at the drift check, and an
   undo of a change applied before then says that it leaves the VLANs as they
   are.
@@ -360,6 +372,24 @@ A change that is not about it reads nothing more and says nothing of it. One
 thing is not seen: a switch that makes the VLAN of a port itself (`switchport
 access vlan 30` where there is no VLAN 30) has one more afterwards, and keeps
 it when the change is undone.
+
+A line is about a VLAN as the switch reads it: `no vlan  30`, with a blank too
+many, is planned and sent as `no vlan 30`. What a VLAN or a switch is anyway is
+printed by none, so it is not missing afterwards: `state active`, `name
+VLAN0040` in VLAN 40 (`VLAN40` is a name like any other), `vtp mode server`. In
+an additive configuration such a line still makes a suspended VLAN active, and
+a configuration without it does not. Nor does one ask for `aaa new-model` by not
+repeating the `no aaa new-model` that the device prints. `vlan 40` with nothing
+in it does ask for VLAN 40.
+
+No two VLANs of a switch have one name. Where a computed change, a rollback
+among them, gives a name to one VLAN that another still has, the other gives it
+up first (`no name`).
+
+Switches of one VTP domain give each other their VLANs. A change that makes
+VLAN 40 on several servers of one domain finds it on the second already, and
+stops there ("the VLANs of X changed since this was planned"): one server of
+each domain is enough. A VTP client refuses the line, and is left as it was.
 
 Lines for several VLANs (`vlan 10,20-22`, `no vlan 10,20`) are a section for
 each VLAN wherever configurations are compared, typed or undone: to undo
@@ -414,7 +444,8 @@ approval, whatever the autonomy setting):
   it;
 * `shutdown` on an interface that has an LLDP/CDP neighbour in the latest
   collected data, or that is a trunk / port-channel / routed uplink;
-* removing a VLAN that has ports or an SVI; changing spanning-tree mode or
+* removing a VLAN that has ports or an SVI, or suspending it or shutting it
+  down, which takes the same ports off the network; changing spanning-tree mode or
   priority; `no router …` / removing a routing process or its networks;
   `no ip routing`; changing the hostname (breaks prompt matching mid-session
   — allowed, but the driver must follow it);
@@ -437,11 +468,22 @@ the queue it takes on every link after this one). Every level comes with
 Per device (in `options.parallel` lanes, in target order):
 
 1. Connect; **drift check** (above), of what the device keeps apart as well
-   where the change is about it.
+   where the change is about it. A guard that an earlier change left armed on
+   the device *after* this one was planned is drift too, where the plan has no
+   guard of its own: the device will reload whatever this change does, and
+   nobody who approved it was told. The target is `failed`, nothing sent, and
+   the words say to plan again. (A plan with a guard puts its own in that
+   one's place; one that was planned with the earlier guard known and arms
+   none says at its end that the earlier one still fires, and when.)
 2. Snapshot what verification needs (`collect::run_on` for neighbors /
    interfaces / routes as requested) — best effort: a kind the platform
    cannot collect disables that check with a note, it does not fail the change.
-3. Store the pre-change running-config (`before_version_id`), pin it.
+3. Store the pre-change running-config (`before_version_id`), pin it. Then
+   write into the change itself that this device is being worked on (target
+   `applying`, with the steps so far and the version to get back to): from
+   here on the device may be changed, and this is what is left to go by if
+   Nocturne does not live to write more. If that cannot be written the device
+   is `failed` and nothing is sent.
 4. **Guard**: when the profile has a `config.guard`, the device has
    something saved for it to go back to (Planning, step 7), and
    `options.guard_minutes` is set or the risk is high at least, arm it
@@ -458,7 +500,10 @@ Per device (in `options.parallel` lanes, in target order):
    from the change (store collection `changes.guards`, one per device, removed
    when Nocturne cancels it): the change itself is written down only when a
    device is done with, and starts over when it is planned again, and the
-   switch fires all the same.
+   switch fires all the same. It is kept *before* the command that arms it is
+   sent, and taken back (or the earlier one put back) when the device refuses
+   it: a crash in between must not leave a timer running that is written down
+   nowhere.
 
    Where a guard could not be armed nothing is sent, but the device may have
    taken the command all the same: the session died before its answer was
@@ -502,15 +547,23 @@ Per device (in `options.parallel` lanes, in target order):
    the change has not proved that it leaves the way in open) — reconnect (3
    attempts over ~60 s). If reachable, roll back; what a rollback already
    under way left to do is worked out from what the device holds, the plan's
-   own is not sent twice. Lost a second time, that is where it ends. If not
+   own is not sent twice. Lost a second time, that is where it ends. Without
+   a guard nothing proves the way in open after the checks, and a check that
+   only reads says `not_run` when the session has died under it: so where a
+   check was not run and no guard is armed, the prompt is asked for once more,
+   and no answer is a session lost during verify. If not
    reachable, the result is `guard_fired` when a guard was armed (with when it
    fires and what it does; and, where the session died over the command that
    cancels it, that the device keeps the change unsaved if it did take that)
    or `failed` with "the device is unreachable and no dead-man switch was
-   armed".
+   armed"; that one may hold the change, and can be undone on demand (below)
+   once it answers.
 8. Disarm the guard — after a verified change, or a rollback that put the
    device back; save if `options.save` (a verified change only); store the
-   post-change version (`after_version_id`); done.
+   post-change version (`after_version_id`); done. A verified change that
+   could not be saved is `applied`, and `error` says that the device loses it
+   when it restarts, why it was not saved, and how to save it by hand (or that
+   the session was lost over the save, and whether it is saved is not known).
 
    **A rollback that leaves the device different keeps the guard armed.**
    The guard exists for the device the pipeline cannot put back, and its
@@ -542,14 +595,25 @@ Per device (in `options.parallel` lanes, in target order):
    saved, and `error` says how to keep the change: cancel the guard by hand,
    then save.
 
+   **A guard whose time has come** while Nocturne was still at work (the
+   device out of reach for longer than its minutes, a rollback that took long)
+   is not said to be about to fire, but to have been due. On a device that
+   answers more than a minute after that there is none any more, whatever it
+   says to the command that cancels it: a rollback that put the device back is
+   then plainly `rolled_back`, and one that did not says that the reload has
+   been and that nothing will put the device back by itself. The minutes are
+   counted by a clock nobody can set; if the PC's own clock was put to another
+   time while the change ran, the time given, and the one kept in
+   `changes.guards`, are by the clock as it is now.
+
    **A guard this change took over from an earlier one** (Planning, step 7)
    stays armed when this change is rolled back: "as it was" is then as the
    earlier one left the device, whose way back the reload still is. `error`
    says so, and names that change.
 
    **An apply that Nocturne did not live to finish** (below) says it too: the
-   guard of a device it had reached is still armed, and the target's `error`
-   gives the time it fires, or fired.
+   guard of the device it was working on is still armed, so the target is
+   `guard_fired`, and its `error` gives the time it fires, or fired.
 
    The `error` of a lab router left like that, copied from a test run (a
    change that creates vty lines 5 to 15, which the engine never takes away,
@@ -570,10 +634,34 @@ Nothing is ever applied "blind": no bulk paste, no partial plan, no retry
 that re-sends lines without re-reading the device.
 
 Cancelling an apply: finish or roll back the device in flight, skip the
-rest. An app shutdown mid-apply is the same; on the next start, changes found
-in `applying` are marked `failed` with "Nocturne was closed during the apply
-— check these devices" and the devices listed, each with the guard that was
-armed on it.
+rest. An app shutdown mid-apply cancels the job the same way, but the process
+does not wait for the device in flight to be finished.
+
+**An apply nobody finished.** On the next start, every change found in
+`applying` is closed, each by itself (a record that cannot be read does not
+keep the others from it):
+
+* a device nothing had been sent to is `skipped`, and `error` says that this
+  change did not touch it: nobody has to go and look;
+* a device that was being worked on is `failed`, or `guard_fired` when this
+  apply had armed its guard (with when it fires, and how to cancel it; or, when
+  its time has passed, that the device has probably been through it). `error`
+  says to check it, that it may be half-changed, and which version it had
+  before; a step `apply` (`ok: false`) says that nothing was written down after
+  the change began. It can be undone on demand;
+* a device that was done with keeps its result.
+
+The change's state follows from its devices as after any apply, except that one
+in which no device was touched is `failed` and not `cancelled`: nobody
+cancelled it, and it can be planned again. The audit entry
+`changes.interrupted` names the devices to check.
+
+Two faults inside Nocturne end the same way without a restart. An internal
+error while it works on one device closes that device like this, and the others
+are finished as usual. A store that refuses a write (a full disk, a file held
+by another program) never ends an apply: a result is written with the next one,
+and the outcome is tried for some seconds; a change whose outcome could not be
+written at all is closed like an interrupted one as soon as the store takes it.
 
 ## On-demand undo
 
@@ -610,12 +698,14 @@ like any change's.
 
 Decisions:
 
-* **Which devices.** A device the original change left changed — `applied`,
-  `rollback_failed` or `guard_fired` — and whose configuration from before was
+* **Which devices.** A device the original change left changed or may have —
+  `applied`, `rollback_failed`, `guard_fired`, or `failed` once sending had
+  begun (its steps have `apply`: the session was lost for good with no guard
+  armed, or Nocturne was closed) — and whose configuration from before was
   backed up. `device_ids` narrows it to those named (by id, name or address).
   A device named that cannot be undone is refused with the reason (`invalid`):
   not one of the change's devices; not left changed (it was skipped, rolled
-  back, failed, or never reached); no backup of what it had before was kept;
+  back, failed before anything was sent, or never reached); no backup of what it had before was kept;
   that backup can no longer be read. When nobody named it, a device of the
   last two kinds is left out and the undo's description says why; one never
   changed is simply not offered. Nothing to undo at all is `invalid`. A change
@@ -634,6 +724,11 @@ Decisions:
 * **A device that cannot be reached** when the undo is planned leaves the undo
   in `draft` with the planning error, like any change; plan it again when the
   device answers.
+* **What it put back.** Once the undo is applied, each device it put back reads
+  `rolled_back` in the original, with a step `undone`. What the original's
+  `error` told a person to do about that device (save it by hand, wait for its
+  guard, go and look) is over and goes; the steps still say what happened. An
+  undo that Nocturne did not live to finish counts for the devices it had done.
 * **One at a time.** While an undo of a change is not finished (`draft`,
   `planned`, `approved`, `applying`), asking for another is refused
   (`conflict`, naming it, `details.change_id`). Once it is cancelled, rolled
@@ -744,8 +839,8 @@ so hand-typed lines that differ only in spelling verify:
   is new, and enters the existing one as it is; typed with the other type, it
   changes the type and keeps its statements;
 * `class OTHER` typed inside a class moves to that class (no `exit` needed
-  between classes), a new class goes in before `class-default`, which stays
-  last;
+  between classes), `no class OTHER` typed there takes it out of the policy,
+  and a new class goes in before `class-default`, which stays last;
 * a class holds one `priority` (with or without a rate), `bandwidth`,
   `police`, `shape`, `set dscp` and child `service-policy` each: typing
   another replaces it;
@@ -773,11 +868,10 @@ either). The simulator refuses the same lines. The refusal names the line
 (`details: {index, line}`) and what gets past it (`take it off there first
 (`no service-policy output SHAPE`)`).
 
-Most of those refusals are not worded so that the driver's error patterns see
-them (on Cisco's community forum an IOS 12.4 is reported to say `Sum total of
-class bandwidths exceeds 99 percent`, without the `%` a refusal is known by),
-so sent, such a change would be half taken and caught only by its
-verification; one that is seen still leaves the lines before it on the
+Not all of those refusals are worded so that the driver's error patterns see
+them (they have no `%`, which a refusal is known by; the one for more than 99
+percent is known only from Cisco's community forum), so sent, such a change
+could be half taken and caught only by its verification; one that is seen still leaves the lines before it on the
 device, for the rollback to take away. A plan's own `rollback` is held to the
 same refusals (Planning, step 4). None of this applies to a device type whose
 lines are only a candidate until a `commit` takes them together: nothing on
@@ -803,12 +897,14 @@ the shares of a policy class by class, or runs a template again, does not know
 what the device has; a share that goes up then comes before the one that makes
 room for it. The lines that make room are sent first — a share that comes down
 or is taken off, a class that goes, a port's or a shaper's rate that has to be
-the larger one — and the others follow as they were given: the same lines, none
-more and none less, leading to the same configuration
-(`hier::qos_room_first`). A warning says that the order is not the one given,
-what that one would have come to, and which lines went first. When no such
-order is found (a class is set twice, up and then down), the refusal says to
-run the change as two, and which lines to run first.
+the larger one — and the others follow as they were given: the same lines,
+leading to the same configuration (`hier::qos_room_first`). None is added, and
+none is missing but what was typed in a class that a later line takes out: it
+comes to nothing, and sent after the class is gone it would make it again. A
+warning says that the order is not the one given, what that one would have come
+to, which lines went first and which are left out. When no such order is found
+(a class is set twice, up and then down), the refusal says to run the change as
+two, and which lines to run first.
 
 *Shares in kbit/s* are put in order the same way, but one that does not fit at
 the end is not refused. What it has to fit in is the rate of the place it
@@ -823,7 +919,9 @@ change is undone. So the plan *says* it: where the rates the configuration
 gives (a port's `bandwidth` or `speed`, a shaper) have no room for a share, a
 warning names the share, what it needs, what is left and of what — unless the
 running configuration does not fit by those figures either, which means that
-the device goes by others.
+the device goes by others. A share that fits at the end but not on the way,
+where no order was found that avoids it (a class given one twice, up and then
+down), is a warning too, with the line.
 
 **Order.** IOS refuses to remove a class map or policy map in use, to name
 one it has not seen yet, and to attach a second policy in one direction, so
@@ -866,10 +964,11 @@ ends: a way back refused half way is how a rollback failed.
   own is 1544 kbit/s; a class's policy gets the rate above it): it goes first
   when what will be carved from it does not fit in the figure taken away —
   what it leaves is then the larger. One that comes in goes first when what is
-  carved from it now has room in it. Every other change of a rate stays where
-  it falls, after the shares, which is safe whichever is the larger. A port
-  that loses both has its `speed` changed before its `bandwidth` goes, or the
-  old `speed` would show through.
+  carved from it now has room in it; a class that is given a shaper in place of
+  its priority gives that up just before, because it takes no shaper beside it.
+  Every other change of a rate stays where it falls, after the shares, which is
+  safe whichever is the larger. A port that loses both has its `speed` changed
+  before its `bandwidth` goes, or the old `speed` would show through.
 * **The classes of a policy** then: those that go (`no class C`), those whose
   share comes down, those whose share stays, the one that changes unit where
   it is, those whose share goes up, and the new ones last, in their order. In
@@ -1108,8 +1207,10 @@ whose checks fail; a policy whose classes change order is rebuilt (taken out
 of its parent, removed, typed again, put back) and, its checks failing,
 rebuilt as it was, classes in their old order; one marking taken out of a
 statement verifies and is undone; markings typed by number or in another
-order, and classes without `exit` between them, verify; names in lower case,
-in capitals and shaped like keywords plan; the lines of all five built-in QoS
+order, and classes without `exit` between them, verify; a class taken out from
+inside another one goes, there and back, and a plan that puts such lines in
+another order names what it leaves out; names in lower case, in capitals and
+shaped like keywords plan; the lines of all five built-in QoS
 templates plan (the RouterOS ones on a RouterOS-styled fake); lines the
 device would refuse for a QoS reason, and markings that cannot be predicted,
 are refused at planning with the way past; a policy the device reports
@@ -1153,16 +1254,17 @@ left alone when there is nothing wrong with theirs.
 The order as a property (`tests/qos_order.rs`; a fixed seed, no clock): pairs
 of configurations generated near the most a policy may reserve — shares of
 `priority` and `bandwidth` in percent and in kbit/s, a class added by hand,
-classes that come, go and change places, policies inside classes of another,
-swapped and moved, shapers, a port's `bandwidth` and `speed`, two ports, three
-levels — each typed on a lab router fresh from its box, which decides whether
-it fits. Between any two it takes, the router refuses no line of
-`hier::remediate`'s commands, there or back; stopped anywhere on the way, the
-plan's rollback and then the pass worked out from the router put it back, and
-of that pass it refuses no line; and lines typed in any order over what a
-router has are planned, and all of them taken, whenever what they lead to
-fits. Two pairs the generator hardly ever makes, each the reason for a rule,
-are given by hand.
+classes that come, go and change places, policies and class maps that come and
+go, policies inside classes of another (one served first, one shaped), swapped,
+moved and turned over, a port's `bandwidth` and `speed`, two ports, three
+levels, a policy on what arrives — each typed on a lab router fresh from its
+box, which decides whether it fits. Between any two it takes, the router
+refuses no line of `hier::remediate`'s commands, there or back; stopped
+anywhere on the way, the plan's rollback and then the pass worked out from the
+router put it back, and of that pass it refuses no line; and lines typed in any
+order over what a router has are planned, and all of them taken, whenever what
+they lead to fits. Three pairs the generator hardly ever makes, each the reason
+for a rule, are given by hand.
 
 Going back, and a rollback that cannot finish (`tests/failed_rollback.rs`; the
 router is the lab simulator, armed with its own reload timer): the
@@ -1180,7 +1282,8 @@ the plan says so); a policy moved from percent to kbit/s as an intended
 configuration, applied on one router and rolled back on another, not a line
 refused; the same typed class by class is refused with the change to make
 first, and those two are then applied; a kbit/s share that does not fit in the
-port's `bandwidth` is a warning in the plan, refused by the router, and undone;
+port's `bandwidth` is a warning in the plan, refused by the router, and undone,
+and so is one given twice that does not fit in between;
 the WAN template run again with shares that end at 110 percent over the class
 added by hand is refused at planning (preview and plan alike, the change left a
 draft, nothing sent), naming the line, the shares and the class it leaves; a
@@ -1198,6 +1301,17 @@ saved. On the fake switch, refusing the line the rollback puts back, the
 same after a failed check and after a lost session reached again: the guard
 still armed and never cancelled, nothing saved, the words with the switch's
 own answer.
+
+An apply nobody finishes (`tests/interrupted.rs`): Nocturne is killed after
+every single line it types to the first of two fake switches, with a guard and
+without, and started again on the same data folder: no change reads as being
+applied, a switch that holds some of it is named with its way back, which is
+then planned, one whose reload timer runs is `guard_fired` with the time, and
+the second is said not to have been touched; a fault on one device does not
+drop the session of another; a store that refuses to write for two seconds
+costs neither the other device nor the record; nothing is sent to a device
+while it cannot be written down that it is; and a record that cannot be read
+does not keep the others from being closed.
 
 The guard when something goes wrong with it, or with the session that has to
 arm or cancel it (`tests/guard.rs`, the fake switch; the session is cut at one
@@ -1220,7 +1334,16 @@ leaves the timer armed for what the first one left; a device put right by hand
 in the meantime is an ordinary one, whose timer goes with the next change; the
 assistant, which may change any other lab device, may not change one that is
 waiting for its reload; a guard whose time has passed is not one that is
-armed; a plan that arms a guard names the unsaved lines a reload would take
+armed; a guard whose time comes while the switch is out of reach is not said to be
+armed, or about to fire, whatever the switch answers to its cancelling (put
+back, not put back, never reached again; tokio's clock stands in for the
+minutes), and its time is by the PC's clock as it is set now; a change planned
+before an earlier one left its guard is sent back to planning, one that arms
+none on purpose says at its end that the earlier one fires, and a guard the
+switch refuses leaves the earlier one on record; a session that dies while the
+checks are read, with no guard, is not a change that passed them, and the way
+back is there once the switch answers; a change that could not be saved says
+so; a plan that arms a guard names the unsaved lines a reload would take
 away, no secret among them, and one that arms none does not; a certificate
 printed two ways is no such line, and a saved configuration the device did not
 write is not compared line by line; a device that will not show what it has
@@ -1234,20 +1357,34 @@ IOS would refuse are planned (`tests/planning.rs`).
 
 What a device keeps apart (`tests/kept_apart.rs`; the lab switch, in the VTP
 mode it starts in, which prints no VLANs): a VLAN made with a port in it is
-applied, and a change that is not about VLANs reads and says nothing of them;
-a change that names a VLAN which was there, or removes two, or has one line
-for three, is undone after a failed ping with the VLANs that were there, their
-names and their ports, and without the one it made; an undo asked for later
-does the same, and names a VLAN somebody has made since, which it takes away;
-`vtp mode transparent`, after which the switch prints them all, is applied and
-undone, and a change made in between needs no second read; a VLAN made by hand
-after the plan stops the change before anything is sent, and so does a plan
-from before VLANs were read, whose undo says that it leaves them; VLANs that
-cannot be read refuse the plan, and so does a line `show vlan` says nothing
-about; a VLAN is suspended and made active again; and a VLAN is said to
-outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would have for what `show
-vlan` says, and what can be wrong with `config.apart`. In `hier.rs`: a line of
-several VLANs is a section for each, compared, typed and undone.
+applied, and a change that is not about VLANs reads and says nothing of them; a
+change that names a VLAN which was there, or gives it another name (on the
+campus lab, where a PC in it still reaches its server), or removes two, or has
+one line for three, is undone after a failed ping with the VLANs that were
+there, their names and their ports, and without the one it made; an undo asked
+for later does the same, and names a VLAN somebody has made since, which it
+takes away; `vtp mode transparent`, after which the switch prints them all, is
+applied and undone, and a change made in between needs no second read; a VLAN
+made by hand after the plan stops the change before anything is sent, and so
+does a plan from before VLANs were read, whose undo says that it leaves them;
+VLANs that cannot be read refuse the plan, and so does a line `show vlan` says
+nothing about; a VLAN is suspended and made active again; and a VLAN is said to
+outlive the reload of the guard, and does. In `profile.rs`: the lines IOS would
+have for what `show vlan` says, and what can be wrong with `config.apart`. In
+`hier.rs`: a line of several VLANs is a section for each, compared, typed and
+undone.
+
+Of the same, what a switch says or is told that is easily misread: an answer to
+`show vlan` that is no list of VLANs (nothing, a sentence, a table that broke
+off) refuses the plan, and in the middle of a change leaves it
+`rollback_failed` rather than "back as it was"; VLAN 1 and its like are refused
+alone, in a list, and on a switch that prints the others; a VLAN named `VLAN40`
+is made and put back with that name, and the default name typed is applied; a
+line with a blank too many is about its VLAN; `vtp mode server` is applied; the
+undo of a change to a time server leaves the VLANs of a switch since set to
+print them; an additive configuration does not wake a suspended VLAN and does
+when it says so; to suspend a VLAN in use is a protected hit; and a name that
+moved from one VLAN to another is back where it was.
 
 Secrets (`tests/secrets.rs`, synthetic configurations): a device whose
 configuration holds an enable secret, a type 7 password, a community, a

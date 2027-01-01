@@ -45,9 +45,9 @@ cli:
   # Added to `_cli_ios_like`'s error patterns, which know a refusal by its
   # leading `%`. These refusals of IOS's QoS commands have none, so a line
   # that met one on a device was taken as applied and only the change's
-  # verification noticed. Only wording Cisco's documentation quotes is here,
-  # each with the page it is quoted from (read 2026-11-23). Wording that is
-  # remembered but not documented — a class map or policy map "is being
+  # verification noticed. Wording Cisco's documentation quotes is here,
+  # each with the page it is quoted from (read 2026-11-23), and one from a
+  # forum, which says so. Wording that is remembered but seen nowhere — a class map or policy map "is being
   # used", a policy map "is already attached" — is not: the change planner
   # refuses those situations before anything is sent
   # (`nocturne_drivers::hier::qos_refusal`).
@@ -79,6 +79,13 @@ cli:
     # (https://www.cisco.com/c/en/us/td/docs/ios-xml/ios/qos_mqc/configuration/xe-16/qos-mqc-xe-16-book/qos-apply.html):
     # "CBWFQ: Not supported on ATM interfaces with UBR configuration."
     - '^CBWFQ: Not supported\b'
+    # The classes of a policy given more than they may have together. The one
+    # pattern here that no documentation quotes: it was seen only on Cisco's
+    # community forum, from an IOS 12.4(24)T2 ("Sum total of class bandwidths
+    # exceeds 99 percent"). It is here all the same, because a refusal nobody
+    # notices is worse than a pattern too many, and because the planner does
+    # not foresee every one: a device may allow less than 99 percent.
+    - '^Sum total of class bandwidths exceeds\b'
 
 config:
   # The dead-man switch of IOS: a scheduled reload that is cancelled once the
@@ -100,12 +107,19 @@ config:
     what: VLANs
     lines: ['^vlan \d']
     moved_by: ['^vtp mode\b']
+    # "VLAN IDs 1 and 1002 to 1005 are automatically created and cannot be
+    # removed" (the same guide), and a configuration never has them.
+    fixed: ['^vlan (?:1|100[2-5])$']
     collect: vlans
+    # So a table without the first or the last of them is not the whole table.
+    always: [id == 1, id == 1005]
     # No configuration speaks of the ones every switch has.
     when: id > 1 and id not in [1002, 1003, 1004, 1005]
     write:
       - "'vlan ' ~ id"
-      - "' name ' ~ name if name is not matching('^VLAN0*' ~ id ~ '$')"
+      # A VLAN without a name of its own is called VLAN0040. VLAN40 is a name
+      # somebody gave it.
+      - "' name ' ~ name if name != 'VLAN%04d'|format(id)"
       - "' state suspend' if status is matching('^sus')"
       - "' shutdown' if status is matching('/lshut$')"
     # Of the rest (`remote-span`, a private VLAN) `show vlan` says something in
@@ -251,13 +265,37 @@ collect:
       optional: true
 
   vlans:
+    # The bundled template takes the first word of a name for the name, and the
+    # second for the status: a VLAN learned from another switch can have blanks
+    # in its name. What the status can be is known, so it ends the name.
     - command: show vlan
-      parser: {ntc: auto}
+      parser:
+        textfsm: |
+          Value Required VLAN_ID (\d+)
+          Value VLAN_NAME (\S(?:.*\S)?)
+          Value STATUS ((?:act|sus)[a-z/]*)
+          Value List PORTS (\S.*\S|\S)
+
+          Start
+            ^VLAN\s+Name\s+Status\b -> Vlans
+
+          Vlans
+            ^\d+ -> Continue.Record
+            ^${VLAN_ID}\s+${VLAN_NAME}\s+${STATUS}\s*$$
+            ^${VLAN_ID}\s+${VLAN_NAME}\s+${STATUS}\s+${PORTS}\s*$$
+            ^\s*$$
+            # The ports of a VLAN, continued.
+            ^\s+${PORTS}\s*$$
+            ^[-\s]+$$
+            ^VLAN\s+Type\b -> Done
+            ^. -> Error
+
+          Done
       map:
         id: VLAN_ID
         name: VLAN_NAME
         status: STATUS
-        interfaces: INTERFACES
+        interfaces: PORTS | join(',') | replace(' ', '') | split(',') | select | list
 
   mac_table:
     - command: show mac address-table

@@ -814,7 +814,20 @@ change, where it would never end.
   which take their error from `Cli::read`, print it too. The automation
   runner's read check and a playbook's validation, the assistant's device
   tool and the configuration backup's read print it as well (L1). The
-  terminal shows the class and the reason (K0).
+  runner's check is also the one of saved tasks and of `templates.apply` with
+  a template of kind `commands`; over several devices the refusal is the
+  survey's as soon as one selected device's type lists the refused command,
+  whichever device comes first. In a playbook a command is a problem only
+  when no device type of the build reads with it; the message then names a
+  type a device can have (never an abstract base) that calls it disruptive.
+  The backup names the list, `disruptive` or `dangerous`, and the key that
+  needs another command. The terminal shows the class and the reason, in the
+  colour of a dangerous line, and still sends the line when the person says
+  yes: the paste sheet is a seat belt, not a lock (K0).
+* Both lists are also tried with every run of blanks as one. What stands on
+  either side of a control character is judged by itself, and both sides
+  together as one, because to a device it is a key press; a line that holds
+  one is never a read.
 * The planner refuses a `disruptive` line in any change it plans, as it
   refuses a `dangerous` one: typed into a `Lines` change, worked out from an
   intended configuration, or sent by a playbook's `template` step or by the
@@ -5085,10 +5098,26 @@ asserts that the refusal names the command and the words of
 `policy::DISRUPTIVE_REFUSAL`, that the old advice is absent, and that
 nothing is sent): `a_playbook_that_runs_a_survey_is_told_it_is_a_survey`
 (validation, not "use a `template` step");
+`a_command_that_reads_on_some_device_type_is_left_to_the_device_it_runs_on`;
 `the_runner_refuses_a_survey_with_the_survey_words`;
+`a_survey_for_a_switch_and_a_radio_is_called_one_whichever_comes_first`;
+`a_survey_in_a_commands_template_is_refused_with_the_survey_words`;
+`a_command_hidden_behind_a_key_press_is_not_sent`;
 `a_backup_whose_read_takes_the_radio_off_the_air_is_not_sent_to_the_read_only_list`;
+`a_survey_named_as_the_startup_read_costs_the_startup_and_not_the_backup`;
+`a_backup_is_told_to_widen_the_read_only_list_only_where_that_helps`;
 `the_assistants_device_tool_refuses_a_survey_with_the_survey_words` (not
-"go through `propose_change`").
+"go through `propose_change`");
+`each_device_of_a_call_is_refused_in_the_words_of_its_own_type`. In
+`nocturne-drivers`:
+`a_line_with_a_key_press_in_it_is_what_it_lets_run_and_never_a_read`;
+`a_second_blank_does_not_take_a_command_off_its_list`.
+
+**The terminal** (*K0*): "says that a survey takes the radio off the air, and
+tells it from a change and from a reload" (`ui/tests/terminal.spec.ts`,
+against the real server); "says of a broadcast line what the device it is
+worst for would make of it" and "is judged by every device a broadcast
+reaches, and by its own when it is not part of one".
 
 **`nocturne-assistant`**: the boundary test lists the methods that must be
 absent; `a_proposed_retune_waits_for_a_person`;
@@ -5225,12 +5254,12 @@ each delivery carries, so that its review can check them).
 | I2a | feature | the same | Evidence, the evaluation and its labels (the default busy hours and the even airtime split named as assumed), findings, the site view | I1, A2 | |
 | I2b | feature | the same | The link's states; probation (its start, lossy samples against `probation_loss_margin`, a read a radio change held told from a failed one by that change's interval, neighbours, faded hours); misses; the propose methods; the move back planned, or the planner's refusal and what to do in its alert; the alerts the feature owns, and what is done without `alerts.raise`; the background task and `radio.status` | I2a; the contracts of F and G, against fakes | |
 | J | assistant | `crates/nocturne-assistant/src/tools/{radio.rs (new),boundary.rs,mod.rs,data.rs}`, `crates/nocturne-assistant/tests/{boundary.rs,tools.rs,radio.rs (new)}`, `crates/nocturne-assistant/tests/common/**`, `docs/dev/features/assistant.md` | The five tools, each answering through `tests/tools.rs`'s test of what a tool hands a model, with stand-ins for the radio methods they reach in `tests/common/stubs.rs`; the two kinds in `data.rs`'s list; every string a radio reports wrapped by the existing untrusted block of `shape.rs` (called, not edited); the boundary list, edited deliberately, with its test: the names its tools reach move from `NEVER` to `ALLOWED` | this contract; against fakes; it lands after W1a, because the suite offers a tool only when its feature is in the build | met: the assistant's tool work (cc20a9f) is on main |
-| K0 | interface: radio links | `ui/src/api/types/terminal.ts`, `ui/src/pages/terminal/{paste,snippets}.ts`, `ui/src/pages/terminal/{paste,pasteFunnel}.test.ts`, `ui/src/pages/terminal/PasteSheet.tsx` | The fourth command class: `disruptive` in `CommandClass` and in the terminal's maps over it (the two `RANK`s, `CLASS_LABEL`), with the classification's reason as the backend sends it (the words of `policy::DISRUPTIVE_REFUSAL`), so that the paste funnel ranks what the backend sends from B1a on; the tests' mocked dangerous reason ("`reload` is disruptive") and `paste.ts`'s comment that calls the dangerous count "disruptive" say "dangerous" instead, and a case ranks a disruptive line between a change and a dangerous one | B1a | B1a is on main; it lands before E1, the first shipped profile to list a disruptive command |
+| K0 | interface: radio links | `ui/src/api/types/terminal.ts`, `ui/src/pages/terminal/{paste,pasteFunnel,snippets,sessions}.ts` with their tests, `ui/src/pages/terminal/PasteSheet.{tsx,module.css}`, `ui/src/pages/terminal/PasteSheet.test.tsx` (new), `ui/src/pages/terminal/NOTES.md`, `ui/src/design/Dialog/Dialog.module.css`, `ui/tests/terminal.{spec,shots}.ts`, `docs/dev/features/terminal.md` | The fourth command class: `disruptive` in `CommandClass` and in the terminal's maps over it (the two `RANK`s, `CLASS_LABEL`), with the classification's reason as the backend sends it (the words of `policy::DISRUPTIVE_REFUSAL`), so that the paste funnel ranks what the backend sends from B1a on; the paste's count and its sentence name the class (`PasteRisk.disruptive`, `pasteSummary`); a disruptive line has the colour of a dangerous one, and so has the yes-button of the sheet and of the plain question other screens ask (`takesSomethingDown`); `CLASS_LABEL`, which showed "disruptive" for a dangerous line, shows "dangerous"; a paste while typing is broadcast is judged by every device it reaches (`PasteTarget.deviceIds`, `worstClasses`); a reason that quotes a whole script is shortened in the middle; the tests' mocked dangerous reason ("`reload` is disruptive") and `paste.ts`'s comment that calls the dangerous count "disruptive" say "dangerous" instead, and a case ranks a disruptive line between a change and a dangerous one | B1a | B1a is on main; it lands before E1, the first shipped profile to list a disruptive command |
 | K1a | interface: radio links | `ui/src/api/types/radio.ts` (new), `ui/src/api/types/{core,monitor}.ts`, `ui/src/pages/monitoring/radio/**` (new), `ui/src/pages/monitoring/{index.tsx,vocab.ts}`, `ui/src/pages/devices/{collected.tsx,device.ts}`, `ui/src/pages/settings/DeviceTypes.tsx`, `ui/tests/radio.spec.ts` (new) | The tab, the list, the link page with its charts (the radio series' words in `vocab.ts`) and the ladder | the contracts of I and G; a mocked backend first | the monitor-notify chain (76454b1, in CI) is on main; 131ea1b (the monitor's QoS additions with the interface's QoS types, the SNMP health fix) is |
 | K1b | interface: radio links | the same | The three kinds of candidate and every label; the two Data tables (the kinds in `core.ts`, and in the maps over `Kind` in `device.ts` and `DeviceTypes.tsx`, which are exhaustive); the end-to-end test | K1a; W1a, for the end-to-end test, which needs a server with the radio feature | |
 | K2 | interface: changes | `ui/src/pages/changes/radio/**` (new), `ui/src/pages/changes/{ChangePage,index,ApplyStepper}.tsx`, `ui/src/api/types/changes.ts` | The radio plan view (the walk, what was not seen, the last reach test, the confirmation text of a move home with the revert it goes ahead of); the not-run check, drawn by `ApplyStepper.tsx`, which today reads only `check.ok`; the ledger and the removal of a leftover | the contract of F | met: bdc880d (r9's interface change) is on main |
 | K3 | interface: lab | `ui/src/pages/lab/{CableDialog.tsx,Palette.tsx,Inspector.tsx,Editor.tsx,model.ts,cabling.ts}`, `ui/src/api/types/lab.ts` | The radio cable (an object, `{"radio": {"path_loss_db": 78.0}}`, where every other kind is a string; several at one radio port, a second one naming its interface) and node with its site, RF sources, the options (`NodeSpec.options`) and faults, "what this lab proves" on the lab's page (`Editor.tsx`) | C3 and H: the radio cable's shape and `NodeSpec.options` are C1's (`spec-netsim.md`), `LabSpec.rf`'s sources and the other options C2's and C3's, taken from their reports | |
-| L1 | the disruptive words elsewhere | `crates/nocturne-automation/src/{runner,playbooks}.rs`, `crates/nocturne-automation/tests/{runner,playbooks}.rs`, `crates/nocturne-config/src/backup.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-assistant/src/tools/devices.rs`, `crates/nocturne-assistant/tests/disruptive.rs` (new) | Where a read is refused outside the radio crates and the core, a disruptive command is refused with its classification's reason and none of the usual advice: the runner's read check (not "go through a change"), a playbook's validation (not "use a `template` step", which the planner refuses from F1a on), the assistant's device tool (not "go through `propose_change`"), the configuration backup's read (not "add the command to `policy.read_only`", which cannot help, since the disruptive list is tested first). Each refuses what it refuses today; only the words change. Its tests under "Tests" | B1a | B1a is on main |
+| L1 | the disruptive words elsewhere | `crates/nocturne-automation/src/{runner,playbooks,templates}.rs`, `crates/nocturne-automation/tests/{runner,playbooks,templates}.rs`, `crates/nocturne-config/src/backup.rs`, `crates/nocturne-config/tests/backups.rs`, `crates/nocturne-assistant/src/tools/devices.rs`, `crates/nocturne-assistant/tests/disruptive.rs` (new), `crates/nocturne-drivers/src/policy.rs` (a key press, a second blank), `docs/profiles.md`, `docs/dev/features/{automation,config,assistant}.md` | Where a read is refused outside the radio crates and the core, a disruptive command is refused with its classification's reason and none of the usual advice: the runner's read check (not "go through a change"), a playbook's validation (not "use a `template` step", which the planner refuses from F1a on), the assistant's device tool (not "go through `propose_change`"), the configuration backup's read (not "add the command to `policy.read_only`", which cannot help, since the disruptive list is tested first; nor can it for a command on the dangerous list, which is refused in the same form). Each refuses what it refuses today; only the words change. Its tests under "Tests" | B1a | B1a is on main |
 | W1a | orchestrator | `crates/nocturne-suite/**`, `docs/STATUS.md`, `README.md`, `.github/**` | Register the two crates, with every method of the radio feature added in the same commit to `NEVER` in `crates/nocturne-assistant/src/tools/boundary.rs`, with its reason; the suite's method test and its boundary test over the schedules' public allow-list (no file of `nocturne-automation` is edited) | F7, G2, H, I2b | |
 | W1b | orchestrator | the same | The end-to-end run on the lab, with the slave that never follows made by a target late in a long list; the CI step that no shipped binary carries the testing hook; the status entry that says what rests on documentation | everything else | |
 

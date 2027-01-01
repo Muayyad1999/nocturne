@@ -30,12 +30,15 @@ use crate::redact::Hider;
 use crate::verify;
 
 /// A device the change left changed, or may have: one whose own rollback did
-/// not finish, or whose dead-man switch was left to fire.
+/// not finish, whose dead-man switch was left to fire, or that failed once
+/// sending had begun (the session was lost and no switch was armed, or
+/// Nocturne was closed). Before that a failure leaves a device as it was.
 fn changed_by(result: &TargetResult) -> bool {
-    matches!(
-        result.state,
-        TargetState::Applied | TargetState::RollbackFailed | TargetState::GuardFired
-    )
+    match result.state {
+        TargetState::Applied | TargetState::RollbackFailed | TargetState::GuardFired => true,
+        TargetState::Failed => result.steps.iter().any(|step| step.name == "apply"),
+        _ => false,
+    }
 }
 
 /// The undo of `original` that has not finished, if there is one. Two would
@@ -91,9 +94,9 @@ pub fn may_plan_again(app: &App, change: &Change) -> AppResult<Option<Change>> {
 /// A new change (neither stored nor planned) that takes `device_ids` back to
 /// the configuration they had before `original` — every device that can be,
 /// when `device_ids` is empty: one `original` left changed (applied, its own
-/// rollback failed, or its dead-man switch left to fire) and whose
-/// configuration from before can still be read. `original` is not an undo
-/// (`changes.rollback` refuses that first).
+/// rollback failed, its dead-man switch left to fire, or given up after sending
+/// had begun) and whose configuration from before can still be read.
+/// `original` is not an undo (`changes.rollback` refuses that first).
 ///
 /// A device asked for by name that cannot be undone is refused with the
 /// reason; one nobody named is left out, and the undo's description says why.
@@ -256,6 +259,15 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
         .map(|device| device.name)
         .unwrap_or_else(|_| device_id.to_string());
     let now = apart::whole(&now, plan.apart.as_deref());
+    // What the planner went for, where the configuration from before does not
+    // say all of it. The plan says which part.
+    let untold = match intent {
+        Intent::Intended { config, apart, .. } => {
+            apart::with_untold(&platform, config, apart.as_deref(), &now)
+        }
+        Intent::Lines { .. } => None,
+    };
+    let before = untold.as_ref().unwrap_or(before);
     let hide = Hider::for_platform(&platform);
     hide.learn(&now);
     hide.learn(before);
@@ -276,7 +288,12 @@ pub fn review(app: &App, original_id: &str, device_id: &str, intent: &Intent, pl
                 None => after,
             };
             hide.learn(&after);
-            let since = compare::differences_of(&after, &now, syntax);
+            // Printed now and not then, they say nothing of what has changed.
+            let shown = match untold {
+                Some(_) => apart::without(&platform, &now),
+                None => now.clone(),
+            };
+            let since = compare::differences_of(&after, &shown, syntax);
             if !since.is_empty() {
                 let mut moved: Vec<String> = Vec::new();
                 if !since.unexpected.is_empty() {
@@ -386,6 +403,9 @@ pub fn undone(app: &App, undo: &Change) {
         };
         kept.state = TargetState::RolledBack;
         kept.finished_at = Some(now_ms());
+        // What a person was told to do about the device (save it, wait for its
+        // switch, go and look) is over. The steps still say what happened.
+        kept.error = None;
         kept.steps.push(Step {
             name: "undone".into(),
             ok: true,

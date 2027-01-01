@@ -403,7 +403,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `login` | `username_prompt`, `password_prompt`, `failure`, and `username_suffix` — appended to the user name when the driver authenticates (RouterOS's `+ct511w4098h`, which turns colour, terminal detection and paging off). |
 | `init` | Commands sent once after login. |
 | `pager` | `pattern` of the "more" prompt and the `key` that continues (` ` on most, `d` on RouterOS). |
-| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. |
+| `newline` | What Enter is. `"\n"` by default, `"\r"` on RouterOS. Over Telnet a `"\n"` goes out as `"\r\n"`, the only line end the standard knows. |
 | `exit` | How to log out politely. |
 | `errors` | Output patterns that mean the command was refused. |
 | `answers` | `prompt`/`answer` pairs for questions the device asks on its own (`[confirm]`, a licence question). |
@@ -424,7 +424,7 @@ identifies it just as well. If nothing matches, the session stays on
 | `errors` | Patterns for a rejected configuration line, when they differ from `cli.errors`. |
 | `answers` | Questions asked while configuring. |
 | `guard` | The platform's dead-man switch: `name`, `arm` (with `{minutes}`), `disarm`, `effect`. `reload in 5` on IOS, `commit confirmed` on Junos. If the platform has none that can be armed by sending a command, leave it out and say why — do not invent one. |
-| `apart` | Configuration the device keeps apart from the one `running` prints: the VLANs of an IOS switch, unless it is in VTP transparent mode. `what` names it in a sentence; `lines` are patterns for the first line of each of its sections (a running configuration that has one prints it after all); `moved_by` are patterns for other lines that decide whether it is printed; `collect` is the collector that reads it, `when` which of its rows a configuration would speak of, and `write` the lines it would have for a row, each an expression that gives the line, or nothing. `shows` are patterns for the lines of a section that the rows say something about: a change to any other is refused, because nobody could tell whether it is there. Without `apart` the change pipeline takes the running configuration for all there is, and can neither check nor undo a change to what is not in it. |
+| `apart` | Configuration the device keeps apart from the one `running` prints: the VLANs of an IOS switch, unless it is in VTP transparent mode. `what` names it in a sentence; `lines` are patterns for the first line of each of its sections (a running configuration that has one prints it after all); `moved_by` are patterns for other lines that decide whether it is printed; `fixed` are patterns for the sections every such device has and no configuration of it shows (VLAN 1), which no change may be about; `collect` is the collector that reads it, `always` lists expressions of which each is true for at least one of its rows (an answer without such a row is not the whole list, and never "it has none"), `when` which of its rows a configuration would speak of, and `write` the lines it would have for a row, each an expression that gives the line, or nothing. `shows` are patterns for the lines of a section that the rows say something about: a change to any other is refused, because nobody could tell whether it is there. Without `apart` the change pipeline takes the running configuration for all there is, and can neither check nor undo a change to what is not in it. |
 | `interface_kinds` | The kinds of interface as `running` writes them, where that is not the long form known from IOS: `[Ethernet, port-channel, loopback, mgmt, Vlan]` on NX-OS, `Port-Channel` on EOS, `TenGigE` on IOS XR. The change pipeline writes a name somebody typed (`po2`) with them before it plans anything. An interface the configuration already has is always written the way it is there; this list is for the ones it does not have yet. Without it, those get the long form (`interface_names: cisco`) or stay as they were typed (`verbatim`). |
 | `lists_every_port` | `true` (default): `running` has a section for every port of the device, also for one that nothing is set on, so a port that is not in it is one the device may not have — a change to it says so and is never low risk. `false` for a platform that leaves such ports out (IOS XR, ProVision). |
 | `secrets` | Extra patterns with a `(?P<secret>…)` group, so passwords and keys are redacted before anything is shown, logged or sent to the AI. |
@@ -442,6 +442,14 @@ Patterns are matched case-insensitively against the trimmed command. On a
 network CLI, `|` is an output filter, so `show run | include vlan` stays
 read-only — but `| redirect`, `| tee`, `| save` and the like write somewhere
 and make it a change.
+
+Write one space where the device takes any number of them: `dangerous` and
+`disruptive` are also tried with every run of blanks as one, so a second space
+does not take a command off its list. A control character in a command is a key
+press on the device: Ctrl+U takes back what was typed before it, Ctrl+L takes
+back nothing. So what stands on either side of one is judged as a command by
+itself, and both sides together as one, and a line that holds one is never
+read-only.
 
 The four classes go from harmless to worst — read-only, change, disruptive,
 dangerous — and a line with several commands on it is as bad as its worst

@@ -367,6 +367,8 @@ pub struct TargetResult {
     pub sent: Vec<CommandOutput>,
     /// Index into `plan.commands` of the line the device rejected.
     pub failed_line: Option<usize>,
+    /// What went wrong, and what a person has to do about it. On an `applied`
+    /// device: what is left to do, where it could not be saved.
     pub error: Option<String>,
     pub before_version_id: Option<i64>,
     pub after_version_id: Option<i64>,
@@ -392,9 +394,10 @@ pub enum TargetState {
     RollbackFailed,
     Skipped,
     /// The device's dead-man switch will fire and take the change away: the
-    /// device could not be reached again, or would not cancel it. Also where
-    /// it may fire over nothing: the session died while it was being armed,
-    /// and the device could not be asked again.
+    /// device could not be reached again, or would not cancel it, or Nocturne
+    /// was closed in the middle. Also where it may fire over nothing: the
+    /// session died while it was being armed, and the device could not be
+    /// asked again.
     GuardFired,
 }
 
