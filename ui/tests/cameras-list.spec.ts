@@ -118,7 +118,7 @@ test('forty rows of a spreadsheet are cameras a minute later, and its passwords 
   await expect(dialog.getByRole('checkbox', { name: /passwords? of the list into the vault/ })).not.toBeChecked();
 
   // A line out of a head, with the login behind the address. Nobody sees it.
-  await dialog.getByLabel('The list').fill(`Gate 3 192.0.2.14 admin ${MARKED.password}\nYard 192.0.2.15 north door`);
+  await dialog.getByRole('textbox', { name: 'The list' }).fill(`Gate 3 192.0.2.14 admin ${MARKED.password}\nYard 192.0.2.15 north door`);
   await expect(dialog.getByRole('button', { name: 'Add 2 cameras' })).toBeVisible();
   const table = dialog.getByRole('table', { name: 'What would happen' });
   await expect(table.getByText(/may be a login/)).toHaveCount(2);
@@ -126,7 +126,7 @@ test('forty rows of a spreadsheet are cameras a minute later, and its passwords 
   await table.getByRole('row', { name: /Yard/ }).getByRole('button', { name: /take it as a note/ }).click();
   await expect(table.getByText('Note: north door')).toBeVisible();
   await expect(table.getByText(/may be a login/)).toHaveCount(1);
-  await dialog.getByLabel('The list').fill(SHEET);
+  await dialog.getByRole('textbox', { name: 'The list' }).fill(SHEET);
   await dialog.getByLabel('Building, ATTIC-B').fill('Building B');
   await dialog.getByLabel('Hangs on, ATTIC-B').fill('SW-B2 Gi1/0/12');
 

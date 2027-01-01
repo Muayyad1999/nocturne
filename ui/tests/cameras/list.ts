@@ -104,7 +104,7 @@ export const tasks: Task[] = [
     done: async (page) => {
       const gate = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'Gate B', exact: true }) });
       await expect(gate).toContainText('Port not known');
-      await expect(page.getByRole('row', { name: /^Building B\s*GATE-BOX.*on SW-B2 Gi1\/0\/1/ })).toBeVisible();
+      await expect(page.getByText(/cannot be asked itself, on SW-B2 Gi1\/0\/1;/)).toBeVisible();
       // And no offer is left that would name it a second time.
       await expect(gate.getByRole('button', { name: /^A small switch/ })).toHaveCount(0);
     },
