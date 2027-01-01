@@ -581,3 +581,15 @@ fn every_common_search_has_a_name_that_leads_back_to_it_and_says_what_it_asks() 
         }
     }
 }
+
+#[test]
+fn an_endless_name_is_kept_no_longer_than_anybody_looks_at_it() {
+    let max = nocturne_identify::FIELD_MAX;
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nST: urn:x:device:a:1\r\nSERVER: {}\r\n\r\n",
+        "ü".repeat(max)
+    );
+    let seen = read(Common::Ssdp, "192.168.12.40:1900", answer.as_bytes()).unwrap();
+    let server = field(&seen.seen, "ssdp.server").as_str().unwrap();
+    assert_eq!(server, "ü".repeat(max / 2));
+}

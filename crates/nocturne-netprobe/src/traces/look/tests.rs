@@ -185,15 +185,20 @@ async fn what_is_never_scanned_gets_not_one_packet() {
 async fn a_device_that_breaks_off_or_gets_slower_is_left() {
     let packs = packs();
     // The pages after the ports: the first question meets a reset.
-    let fake = Fake::new().resets(80).resets(443).resets(22).resets(23);
-    let looked = first_look(&fake, &Look::new(&packs)).await;
-    assert_eq!(looked.left, Some(Left::Reset));
-    let knocks = CAREFUL_PORTS.len() + FIRST_PORTS.len();
-    assert!(
-        fake.knocked().len() <= knocks + manners::AT_ONCE,
-        "{:?}",
-        fake.knocked()
-    );
+    let late = Fake::new().resets(80).resets(443).resets(22).resets(23);
+    // A camera that is busy does it so fast that the question does not even get out.
+    let at_once = Fake::new().resets_at_once(80).resets_at_once(443);
+    let at_once = at_once.resets_at_once(554).resets_at_once(8443);
+    for fake in [late, at_once] {
+        let looked = first_look(&fake, &Look::new(&packs)).await;
+        assert_eq!(looked.left, Some(Left::Reset));
+        let knocks = CAREFUL_PORTS.len() + FIRST_PORTS.len();
+        assert!(
+            fake.knocked().len() <= knocks + manners::AT_ONCE,
+            "{:?}",
+            fake.knocked()
+        );
+    }
 
     let mut fake = camera("x");
     fake.takes_ms = |nth| if nth < 15 { 20 } else { 1_500 };
@@ -224,6 +229,28 @@ async fn a_device_that_listens_everywhere_gets_fifteen_connections_and_no_more()
     assert_eq!(looked.connections, manners::CONNECTIONS);
     let closed = CAREFUL_PORTS.len();
     assert_eq!(fake.knocked().len(), manners::CONNECTIONS as usize + closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_list_of_ports_is_cut_and_what_was_left_out_is_named() {
+    let packs = packs();
+    let ports: Vec<u16> = (3_000..3_060).collect();
+    let look = Look {
+        ports: &ports,
+        ..Look::new(&packs)
+    };
+    let fake = Fake::new().mute(3_001).mute(3_050);
+    let looked = first_look(&fake, &look).await;
+    assert_eq!(fake.knocked().len(), manners::KNOCKS as usize);
+    assert_eq!(looked.left, Some(Left::Enough));
+    let found = looked.seen.iter().find(|seen| seen.field == "ports.tcp");
+    let found = found.unwrap();
+    assert_eq!(found.value, json!([3_001]));
+    let note = found.note.as_deref().unwrap();
+    assert!(
+        note.contains("not asked: 3025, ") && note.ends_with("3059"),
+        "{note}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

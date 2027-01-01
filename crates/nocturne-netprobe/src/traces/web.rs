@@ -230,7 +230,7 @@ pub(super) async fn page(
             Err(fail) if steps == 0 => return Err(fail),
             Err(fail) => {
                 return Err(Fail {
-                    why: format!("it sends on to {here}, and there: {}", fail.why),
+                    why: format!("it sends on to {}, and there: {}", shown(&here), fail.why),
                     ..fail
                 });
             }
@@ -304,6 +304,16 @@ pub(super) async fn page(
     })
 }
 
+/// An address of a page without what follows the question mark: that may be the number of the visit.
+fn shown(at: &Url) -> String {
+    let target = at.target.split('?').next().unwrap_or_default();
+    Url {
+        target: target.to_owned(),
+        ..at.clone()
+    }
+    .to_string()
+}
+
 /// Where a redirect leads, when that is on the same device and not at a port that prints.
 fn onward_on(here: &Url, location: &str, address: IpAddr) -> Result<Url, String> {
     let next = here
@@ -367,15 +377,17 @@ fn cookie(text: &str) -> String {
         Some((pair, rest)) => (pair, format!(";{rest}")),
         None => (text, String::new()),
     };
-    let Some((name, value)) = pair.split_once('=') else {
-        return util::cut(text, FIELD_MAX).to_owned();
+    // One without a name is all value.
+    let (name, value) = match pair.split_once('=') {
+        Some((name, value)) => (format!("{name}="), value),
+        None => (String::new(), pair),
     };
     let value = if value.len() > COOKIE_MAX {
         "…"
     } else {
         value
     };
-    util::cut(&format!("{name}={value}{rest}"), FIELD_MAX).to_owned()
+    util::cut(&format!("{name}{value}{rest}"), FIELD_MAX).to_owned()
 }
 
 pub(super) async fn icon(

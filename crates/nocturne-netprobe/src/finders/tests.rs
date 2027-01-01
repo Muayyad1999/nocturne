@@ -453,3 +453,36 @@ fn a_broadcast_goes_to_everybody_whatever_network_they_are_in() {
         assert_eq!(to, ["239.255.255.251:37810", "255.255.255.255:37810"]);
     });
 }
+
+#[tokio::test]
+async fn an_address_nothing_can_be_sent_to_is_named_and_not_passed_for_silent() {
+    // Nothing goes to port 0 on any system: the same failure as a network no route leads to.
+    let question = Packet {
+        again_ms: vec![20],
+        ..packet(0, &[To::OneAddress], None)
+    };
+    let mut search = ask(question, each(&["127.0.0.1", "127.0.0.2"]));
+    assert!(search.next().await.is_none());
+    let report = search.report();
+    assert_eq!(report.sent, 0);
+    let left: Vec<String> = report
+        .troubles
+        .iter()
+        .map(|trouble| match trouble {
+            Trouble::LeftOut { address, .. } => address.to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(left, ["127.0.0.1", "127.0.0.2"], "each once, asked twice");
+    let said = report.troubles[0].to_string();
+    assert!(said.starts_with("127.0.0.1 was not asked: "), "{said}");
+}
+
+#[test]
+fn a_held_port_says_what_to_do_about_it() {
+    let said = Trouble::PortHeld { port: 37810 }.to_string();
+    assert!(
+        said.contains("UDP port 37810") && said.contains("close that program"),
+        "{said}"
+    );
+}

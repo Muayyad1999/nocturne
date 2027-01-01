@@ -79,13 +79,44 @@ pub enum Trouble {
     NotHeard { port: u16, why: String },
     /// Nothing could be sent through this card.
     CardSilent { card: String, why: String },
-    /// This address was left out.
+    /// This address was left out, or nothing could be sent to it.
     LeftOut { address: IpAddr, why: String },
     /// There is no network card that is up.
     NoCard,
     /// This search cannot be asked this way: it goes to everybody only, or to single addresses
     /// only.
     NotThisWay,
+}
+
+impl std::fmt::Display for Trouble {
+    /// For a person who wonders why so little was found.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Trouble::PortHeld { port } => write!(
+                f,
+                "another program holds UDP port {port}, so devices that answer to everybody are not \
+                 heard; close that program and search again"
+            ),
+            Trouble::NotHeard { port, why } => {
+                write!(f, "nothing can be heard on UDP port {port}: {why}")
+            }
+            Trouble::CardSilent { card, why } if card.is_empty() => {
+                write!(f, "nothing could be sent: {why}")
+            }
+            Trouble::CardSilent { card, why } => {
+                write!(
+                    f,
+                    "nothing could be sent through the network card {card}: {why}"
+                )
+            }
+            Trouble::LeftOut { address, why } => write!(f, "{address} was not asked: {why}"),
+            Trouble::NoCard => f.write_str("no network card of this computer is up"),
+            Trouble::NotThisWay => f.write_str(
+                "this search goes to everybody or to single addresses only, and was asked for the \
+                 other way",
+            ),
+        }
+    }
 }
 
 /// How a search went, so far.
@@ -219,6 +250,8 @@ struct Running {
     turn: usize,
     given: HashSet<u64>,
     of_one: HashMap<IpAddr, u32>,
+    /// Single addresses nothing could be sent to, so that each is said once.
+    unsent: HashSet<IpAddr>,
     second: (Option<Instant>, u32),
     buffer: Vec<u8>,
 }
@@ -257,6 +290,7 @@ fn open(packet: Packet, targets: Targets, report: &mut Report) -> Running {
         turn: 0,
         given: HashSet::new(),
         of_one: HashMap::new(),
+        unsent: HashSet::new(),
         second: (None, 0),
         buffer: vec![0; ANSWER_MAX + 1],
         bytes: Vec::new(),
@@ -484,19 +518,32 @@ impl Running {
             match ear.socket.poll_send_to(cx, &self.bytes, send.to) {
                 Poll::Pending => return true,
                 Poll::Ready(Ok(_)) => report.sent += 1,
-                // A neighbour that is not there, or a port that was closed the last time: this is
-                // the answer to an earlier question, and the next goes out all the same.
+                // A port that was closed the last time: this is the answer to an earlier question,
+                // and the next goes out all the same.
+                Poll::Ready(Err(error))
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused | io::ErrorKind::ConnectionReset
+                    ) => {}
                 Poll::Ready(Err(error)) => {
-                    let card = ear.card.as_ref().map(|card| card.name.clone());
-                    if let Some(card) = card
-                        && !report.troubles.iter().any(
-                            |known| matches!(known, Trouble::CardSilent { card: of, .. } if *of == card),
-                        )
-                    {
-                        report.troubles.push(Trouble::CardSilent {
-                            card,
-                            why: error.to_string(),
-                        });
+                    let why = error.to_string();
+                    match &ear.card {
+                        Some(card) => {
+                            let card = card.name.clone();
+                            if !report.troubles.iter().any(
+                                |known| matches!(known, Trouble::CardSilent { card: of, .. } if *of == card),
+                            ) {
+                                report.troubles.push(Trouble::CardSilent { card, why });
+                            }
+                        }
+                        // One of many addresses, such as one no route leads to. Silence would read
+                        // as "asked, and nobody there".
+                        None => {
+                            let address = send.to.ip();
+                            if self.unsent.insert(address) {
+                                report.troubles.push(Trouble::LeftOut { address, why });
+                            }
+                        }
                     }
                 }
             }
@@ -525,6 +572,13 @@ impl Running {
                         // port: one for each such address, and no fault of the socket.
                         if error.kind() != io::ErrorKind::ConnectionReset {
                             ear.failures += 1;
+                            if ear.failures == FAILURES {
+                                let port = ear.socket.local_addr().map_or(0, |own| own.port());
+                                report.troubles.push(Trouble::NotHeard {
+                                    port,
+                                    why: error.to_string(),
+                                });
+                            }
                         }
                         continue;
                     }

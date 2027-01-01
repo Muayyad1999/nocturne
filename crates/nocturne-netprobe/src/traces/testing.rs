@@ -28,8 +28,10 @@ enum Port {
     Mute,
     /// Nobody knows whether there is anything.
     Silent,
-    /// Takes the connection and breaks it off.
-    Resets,
+    /// Takes the connection and breaks it off: before the question is out, or after it.
+    Resets {
+        sending: bool,
+    },
 }
 
 /// Ports that are not named are closed.
@@ -112,7 +114,13 @@ impl Fake {
     }
 
     pub fn resets(mut self, port: u16) -> Fake {
-        self.ports.insert(port, Port::Resets);
+        self.ports.insert(port, Port::Resets { sending: false });
+        self
+    }
+
+    /// So fast that the question cannot even be sent.
+    pub fn resets_at_once(mut self, port: u16) -> Fake {
+        self.ports.insert(port, Port::Resets { sending: true });
         self
     }
 
@@ -209,7 +217,7 @@ impl Dial for Fake {
             Some(Port::Serves(serve)) => {
                 tokio::spawn(serve(theirs, self.sent.clone()));
             }
-            Some(Port::Resets) => return Ok(Box::new(Broken)),
+            Some(Port::Resets { sending }) => return Ok(Box::new(Broken { sending })),
         }
         let now = self.open.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(now, Ordering::SeqCst);
@@ -247,7 +255,9 @@ impl Drop for Open {
 }
 
 /// A connection the other side broke off.
-struct Broken;
+struct Broken {
+    sending: bool,
+}
 
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -296,7 +306,11 @@ impl AsyncWrite for Broken {
         _: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Poll::Ready(Ok(buf.len()))
+        Poll::Ready(if self.sending {
+            Err(io::ErrorKind::ConnectionReset.into())
+        } else {
+            Ok(buf.len())
+        })
     }
 
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
