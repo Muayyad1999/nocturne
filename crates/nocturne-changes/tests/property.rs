@@ -214,3 +214,207 @@ async fn planning_an_intended_configuration_reaches_it_and_rolling_back_undoes_i
         });
     }
 }
+
+/// What a generated device calls its things: the ports of one maker, and the
+/// capitals that maker prints.
+struct Style {
+    port: &'static str,
+    channel: &'static str,
+    vlan: &'static str,
+}
+
+const STYLES: [Style; 3] = [
+    Style {
+        port: "GigabitEthernet0/",
+        channel: "Port-channel",
+        vlan: "Vlan",
+    },
+    // NX-OS.
+    Style {
+        port: "Ethernet1/",
+        channel: "port-channel",
+        vlan: "Vlan",
+    },
+    // EOS.
+    Style {
+        port: "Ethernet",
+        channel: "Port-Channel",
+        vlan: "Vlan",
+    },
+];
+
+/// An interface the way somebody might type it: cut to two letters, in other
+/// capitals, with a blank, with a nought in front.
+fn another_name(name: &str, rng: &mut Rng) -> String {
+    let (kind, number) = nocturne_drivers::ifname::split(name);
+    let kind = match rng.below(4) {
+        0 => kind.to_string(),
+        1 => kind.to_ascii_lowercase(),
+        2 => kind[..2].to_ascii_lowercase(),
+        _ => kind[..2].to_string(),
+    };
+    let (module, last) = match number.rsplit_once('/') {
+        Some((module, last)) => (format!("{module}/"), last),
+        None => (String::new(), number),
+    };
+    let nought = if rng.chance(20) { "0" } else { "" };
+    let blank = if rng.chance(40) { " " } else { "" };
+    format!("{kind}{blank}{module}{nought}{last}")
+}
+
+/// A line of `typed` in other words: `{X}` is an interface, `<a|b>` is one
+/// thing said in the way the device prints it, or in another.
+fn spelled(line: &str, in_other_words: bool, rng: &mut Rng) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(['{', '<']) {
+        out.push_str(&rest[..at]);
+        let end = at + rest[at..].find(['}', '>']).expect("closed");
+        let inner = &rest[at + 1..end];
+        if rest[at..].starts_with('{') {
+            out.push_str(&if in_other_words {
+                another_name(inner, rng)
+            } else {
+                inner.to_string()
+            });
+        } else {
+            let words: Vec<&str> = inner.split('|').collect();
+            out.push_str(if in_other_words {
+                rng.pick(&words)
+            } else {
+                words[0]
+            });
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    if in_other_words && rng.chance(30) {
+        out = out.replacen(' ', "  ", 1);
+    }
+    out
+}
+
+/// A change that only spells differently is the same change: the same lines
+/// are sent, and the hash, the risk, the protected resources, the dead-man
+/// switch and the way back are the same.
+#[tokio::test]
+async fn a_change_is_the_same_however_its_ports_and_sections_are_spelled() {
+    let lab = lab(&["SW1"]).await;
+    let app = &lab.app;
+    let mut rng = Rng(0x5eed_9876_4321_0007);
+
+    for round in 0..45u32 {
+        let seed = rng.0;
+        let Style {
+            port,
+            channel,
+            vlan,
+        } = &STYLES[(round % 3) as usize];
+        let ports = 3 + rng.below(4);
+        let mut config = String::from("hostname SW1\nvlan 10\n name users\nvlan 20\n");
+        config.push_str("class-map match-any VOICE\n match dscp ef\n");
+        config.push_str(&format!("interface {channel}1\n switchport mode trunk\n"));
+        for number in 1..=ports {
+            config.push_str(&format!("interface {port}{number}\n"));
+            if rng.chance(60) {
+                config.push_str(" description desk 12\n");
+            }
+            config.push_str(rng.pick(&[
+                " switchport mode trunk\n",
+                " switchport access vlan 10\n",
+                " shutdown\n",
+                "",
+            ]));
+        }
+        config.push_str(&format!(
+            "interface {vlan}1\n ip address 10.0.0.2 255.255.255.0\ninterface {vlan}99\n description management\n"
+        ));
+        config.push_str(&format!(
+            "router ospf 1\n passive-interface {vlan}99\n network 10.0.0.0 0.0.0.255 area 0\n"
+        ));
+        config.push_str(&format!("ip route 10.9.0.0 255.255.0.0 {port}1\n"));
+        config.push_str("ip access-list extended WEB\n permit tcp any any eq www\n");
+        config.push_str("route-map OUT permit 10\n match ip address WEB\n");
+        config.push_str("line con 0\nline vty 0 4\n transport input ssh\nline vty 5 15\n");
+
+        // What is done to it: each a list of lines, the sections closed.
+        let some = format!("{{{port}{}}}", 1 + rng.below(ports));
+        let every: Vec<String> = vec![
+            format!("interface {some}\n description to gi0/1, desk 14\n exit"),
+            format!("interface {some}\n shutdown\n exit"),
+            format!("interface {some}\n no description\n exit"),
+            format!("interface {{{vlan}99}}\n description core\n exit"),
+            format!("interface {{{vlan}1}}\n no ip address 10.0.0.2 255.255.255.0\n exit"),
+            format!("interface {{{vlan}30}}\n ip address 10.0.30.1 255.255.255.0\n exit"),
+            format!("interface {{{channel}1}}\n switchport trunk allowed vlan 10\n exit"),
+            format!("interface {{{port}1.10}}\n encapsulation dot1Q 10\n exit"),
+            format!("no interface {{{vlan}99}}"),
+            format!("default interface {some}"),
+            "vlan <10|010|0010>\n name clerks\n exit".into(),
+            "vlan <30|030>\n name printers\n exit".into(),
+            "no vlan <20|020>".into(),
+            format!("router ospf <1|01>\n passive-interface {some}\n exit"),
+            format!("router ospf <1|001>\n no passive-interface {{{vlan}99}}\n exit"),
+            "no router ospf <1|01>".into(),
+            format!("ip route 10.8.0.0 255.255.0.0 {some}"),
+            format!("no ip route 10.9.0.0 255.255.0.0 {{{port}1}}"),
+            format!("ip radius source-interface {{{vlan}99}}"),
+            format!("monitor session 1 source interface {some}"),
+            "ip access-list <extended WEB|WEB>\n permit tcp any any eq 443\n exit".into(),
+            "class-map <match-any VOICE|VOICE>\n match dscp cs5\n exit".into(),
+            "route-map OUT< permit 10|| permit 010| permit>\n match tag 7\n exit".into(),
+            "line <con|console> 0\n logging synchronous\n exit".into(),
+            "line vty <0 4|00 04>\n exec-timeout 5 0\n exit".into(),
+        ];
+        let change: Vec<&String> = (0..1 + rng.below(3)).map(|_| rng.pick(&every)).collect();
+        let text = |in_other_words: bool, rng: &mut Rng| -> Vec<String> {
+            change
+                .iter()
+                .flat_map(|part| part.lines())
+                .map(|line| spelled(line, in_other_words, rng))
+                .collect()
+        };
+
+        lab.fake("SW1").with(|state| {
+            state
+                .outputs
+                .insert("show running-config".into(), config.clone())
+        });
+        let plan = async |lines: &[String]| {
+            app.rpc(
+                "changes.preview",
+                json!({"device_id": lab.id("SW1"), "intent": {"type": "lines", "lines": lines}}),
+            )
+            .await
+        };
+        let plain = text(false, &mut rng);
+        let expected = plan(&plain).await;
+        for _ in 0..3 {
+            let other = text(true, &mut rng);
+            let context = format!(
+                "round {round}, seed {seed:#x}\n--- typed ---\n{}\n--- as the device writes it ---\n{}\n--- device ---\n{config}",
+                other.join("\n"),
+                plain.join("\n")
+            );
+            let (expected, got) = match (&expected, plan(&other).await) {
+                (Ok(expected), Ok(got)) => (expected, got),
+                // Two parts of one change can contradict each other.
+                (Err(expected), Err(got)) if expected.code == got.code => continue,
+                (expected, got) => panic!("{expected:?}\n{got:?}\n{context}"),
+            };
+            for part in [
+                "commands",
+                "rollback",
+                "plan_hash",
+                "predicted_sha256",
+                "risk",
+                "protected_hits",
+                "guard",
+                "diff",
+                "warnings",
+            ] {
+                assert_eq!(got[part], expected[part], "{part}: {context}");
+            }
+        }
+    }
+}

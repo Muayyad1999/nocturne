@@ -1156,3 +1156,48 @@ line vty 0 4
     );
     assert_eq!(takes_away(&lab.fake("SW1").seen(), &before), None);
 }
+
+/// A platform that prints only the ports something is set on: one that the
+/// configuration to go back to does not name had nothing set, and is emptied
+/// line by line.
+#[tokio::test]
+async fn a_port_a_configuration_does_not_name_is_not_reset_where_bare_ports_are_not_printed() {
+    let profile = verified_profile()
+        .replace("id: test_ios_verified", "id: test_sparse")
+        .replace("  syntax: ios", "  syntax: ios\n  lists_every_port: false");
+    let lab = lab_with(&["SW1"], &[profile]).await;
+    let app = &lab.app;
+    let id = lab.id("SW1");
+    app.rpc(
+        "devices.update",
+        json!({"id": id, "profile": "test_sparse"}),
+    )
+    .await
+    .expect("the device type");
+    let without = BASE_CONFIG.replace(
+        "interface GigabitEthernet0/2\n description desk 12\n switchport mode access\n switchport access vlan 10\n",
+        "",
+    );
+    assert_ne!(without, BASE_CONFIG);
+    let change = planned(
+        app,
+        &id,
+        json!({"type": "intended", "exact": true, "config": without}),
+        json!({}),
+    )
+    .await;
+    let sent = commands(&change);
+    assert!(sent.contains(&"no description".to_string()), "{sent:?}");
+    assert!(
+        !sent.iter().any(|line| takes_an_interface_away(line)),
+        "{sent:?}"
+    );
+    // And there a port that is not printed is no slip.
+    let change = typed(app, &id, &["interface gi0/7", "description desk 14"]).await;
+    assert_eq!(
+        plan(&change)["risk"]["level"],
+        "low",
+        "{}",
+        warnings(&change)
+    );
+}

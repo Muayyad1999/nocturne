@@ -170,11 +170,16 @@ pub async fn plan_on(
             apart,
         } => {
             let Configured {
-                text,
+                mut text,
                 written,
                 mut doubts,
             } = typed::config(&apart::whole(config, apart.as_deref()), *exact, &mut names)
                 .map_err(|why| AppError::invalid(hide.text(&why)))?;
+            // A port this device says nothing about has nothing set on it; it
+            // is not one that is to go.
+            if *exact && !platform.profile.config.lists_every_port {
+                text = names::with_the_ports_of(&tree, &text);
+            }
             let remediation = hier::remediate(&running, &text, syntax);
             if !remediation.supported {
                 return Err(AppError::invalid(hide.text(&format!(

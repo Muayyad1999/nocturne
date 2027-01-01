@@ -289,7 +289,13 @@ pub(crate) fn lines(given: &[String], device: &mut Device, hide: &Hider) -> AppR
     };
     for (index, raw) in given.iter().enumerate() {
         let line = raw.trim();
-        if !(line.is_empty() || line.starts_with(['!', '#'])) {
+        if line.is_empty() || line.starts_with(['!', '#']) {
+            continue;
+        }
+        // A section is recognised by the one blank after its first word.
+        if reader.device.is_read() && !line.contains(['\n', '\r']) {
+            reader.read(index, &ifname::tidy(line));
+        } else {
             reader.read(index, line);
         }
     }
@@ -412,10 +418,15 @@ impl Reader<'_, '_> {
             // abbreviated or one Nocturne does not know — and the word that
             // is reported ends up in an error or in the reasons for the risk.
             let shown = self.hide.text(&read.text);
+            let names = ifname::mentions(&read.text);
             let short = match abbrev::look(&shown, mode) {
                 Look::Full => break,
                 Look::Unknown(word) => {
-                    read.unknown = Some(word);
+                    // `ethernet 2` after `passive-interface` is a name.
+                    let is_name = names
+                        .iter()
+                        .any(|name| read.text[name.clone()].split(' ').next() == Some(&word));
+                    read.unknown = Some(word).filter(|_| !is_name);
                     break;
                 }
                 Look::Short(short) => short,
@@ -423,6 +434,15 @@ impl Reader<'_, '_> {
             let (words, shown) = (words_of(&read.text), words_of(&shown));
             let mut full: Vec<(usize, &str)> = Vec::new();
             for word in &short {
+                // `Vlan 99` after `passive-interface` is a name: it is the
+                // device's own in the end, however it was typed.
+                let is_name = words.get(word.at).is_some_and(|given| {
+                    let start = given.as_ptr() as usize - read.text.as_ptr() as usize;
+                    names.iter().any(|name| name.contains(&start))
+                });
+                if is_name {
+                    continue;
+                }
                 // A value of several words stands in front of it: it is none
                 // of the leading keywords.
                 if words.get(word.at) != shown.get(word.at) {
@@ -884,14 +904,14 @@ fn headers(
         return Ok(vec![line.to_string()]);
     }
     let tidy = ifname::tidy(line);
-    let sent = if let Some((verb, headers)) = device.ports_of(line)? {
+    let sent = if let Some((verb, headers)) = device.ports_of(&tidy)? {
         headers
             .iter()
             .map(|header| format!("{verb}{header}"))
             .collect()
-    } else if let Some(own) = device.names.header(line)? {
+    } else if let Some(own) = device.names.header(&tidy)? {
         vec![own]
-    } else if device.syntax() == Syntax::Ios && hier::opens_section(line, Syntax::Ios) {
+    } else if device.syntax() == Syntax::Ios && hier::opens_section(&tidy, Syntax::Ios) {
         match device.sections.header(path, &tidy) {
             Ok(own) => own,
             // What a device had once is no slip, and it is put back even
@@ -903,7 +923,7 @@ fn headers(
         if device.syntax() == Syntax::Ios && path.is_empty() {
             device.sections.line(&tidy)?;
         }
-        vec![device.names.line(line)?]
+        vec![device.names.line(&tidy)?]
     };
     if sent == [tidy] {
         return Ok(if exact { vec![line.to_string()] } else { sent });
