@@ -1,0 +1,121 @@
+[
+ {
+  "name": "the far end's reading is not asked for",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "    let related = insight.related.iter().map(|other| other.device_id.as_str());",
+  "new": "    let related = insight.related.iter().take(0).map(|other| other.device_id.as_str());",
+  "test": "cargo test -p nocturne-insights --lib -- db::tests"
+ },
+ {
+  "name": "a scan of the same data counts",
+  "file": "crates/nocturne-insights/src/readings.rs",
+  "old": "            now > before\n",
+  "new": "            now >= before\n",
+  "test": "cargo test -p nocturne-insights --lib -- db::tests readings::tests"
+ },
+ {
+  "name": "a backup that found nothing new is no reading",
+  "file": "crates/nocturne-insights/src/readings.rs",
+  "old": "                    .max(backed_up(data).unwrap_or(config.taken_at))",
+  "new": "                    .max(backed_up(data).unwrap_or(config.taken_at).min(config.taken_at))",
+  "test": "cargo test -p nocturne-insights --lib -- readings::tests"
+ },
+ {
+  "name": "the scan does not say when things were read",
+  "file": "crates/nocturne-insights/src/scan.rs",
+  "old": "                read_at: &readings::of(&world),",
+  "new": "                read_at: &{\n                    let _ = readings::of(&world);\n                    readings::ReadAt::new()\n                },",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "found again, the first reading without it is kept",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "                forget_first_without(tx, &insight.id)?;\n                let Some(previous)",
+  "new": "                let Some(previous)",
+  "test": "cargo test -p nocturne-insights --lib -- db::tests"
+ },
+ {
+  "name": "reopened, the first reading without it is kept",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "                judged(conn, &insight.id)?;\n                forget_first_without(conn, &insight.id)?;\n                0",
+  "new": "                judged(conn, &insight.id)?;\n                0",
+  "test": "cargo test -p nocturne-insights --lib -- db::tests"
+ },
+ {
+  "name": "what the log proves waits for a reading",
+  "file": "crates/nocturne-insights/src/db.rs",
+  "old": "        Some(check) if !outcome.proven.contains(&insight.id) => check.judges,",
+  "new": "        Some(check) => check.judges,",
+  "test": "cargo test -p nocturne-insights --lib -- db::tests"
+ },
+ {
+  "name": "a class missing from one read is gone",
+  "file": "crates/nocturne-insights/src/checks/qos.rs",
+  "old": "                    Some(since) if since < read.at => report.over(",
+  "new": "                    Some(since) if since <= read.at => report.over(",
+  "test": "cargo test -p nocturne-insights --lib -- checks::qos"
+ },
+ {
+  "name": "a decision before the first scan takes nothing over",
+  "file": "crates/nocturne-insights/src/alerts.rs",
+  "old": "    take_over_now(app)?;\n",
+  "new": "",
+  "test": "cargo test -p nocturne-insights --test alerts"
+ },
+ {
+  "name": "a cut configuration lacks things",
+  "file": "crates/nocturne-insights/src/checks/security.rs",
+  "old": "    if config.closed {",
+  "new": "    if config.closed || !config.closed {",
+  "test": "cargo test -p nocturne-insights --lib -- checks::security"
+ },
+ {
+  "name": "an unnamed link is no link",
+  "file": "crates/nocturne-insights/src/checks/mod.rs",
+  "old": "            if !linked && same_neighbor() {",
+  "new": "            if !linked && same_neighbor() && linked {",
+  "test": "cargo test -p nocturne-insights --lib -- checks::physical"
+ },
+ {
+  "name": "holders without a site are at one site",
+  "file": "crates/nocturne-insights/src/checks/l3.rs",
+  "old": "        if !site.is_empty() {\n            at_site",
+  "new": "        if site.len() < 1000 {\n            at_site",
+  "test": "cargo test -p nocturne-insights --lib -- checks::l3"
+ },
+ {
+  "name": "the VLAN of a learned MAC address does not matter",
+  "file": "crates/nocturne-insights/src/checks/segments.rs",
+  "old": "                        (Some(tag), Some(vlan)) => tag == vlan,",
+  "new": "                        (Some(tag), Some(vlan)) => tag == vlan || only || !only,",
+  "test": "cargo test -p nocturne-insights --lib -- checks::l3"
+ },
+ {
+  "name": "old tables count",
+  "file": "crates/nocturne-insights/src/checks/segments.rs",
+  "old": "                .mac_table\n                .iter()\n                .filter(|read| read.at >= oldest)",
+  "new": "                .mac_table\n                .iter()\n                .filter(|read| read.at >= oldest || read.at < oldest)",
+  "test": "cargo test -p nocturne-insights --lib -- checks::l3"
+ },
+ {
+  "name": "neighbours on two ports are on one segment",
+  "file": "crates/nocturne-insights/src/checks/segments.rs",
+  "old": "beside.entry(canonical(&entry.local_interface)).or_default()",
+  "new": "beside.entry(canonical(\"one\")).or_default()",
+  "test": "cargo test -p nocturne-insights --lib -- checks::l3"
+ },
+ {
+  "name": "a routed cable carries a VLAN",
+  "file": "crates/nocturne-insights/src/checks/segments.rs",
+  "old": "            if routed(a, &link.a.interface) || routed(b, &link.b.interface) {",
+  "new": "            if routed(a, &link.a.interface) && a.id() == b.id() && routed(b, &link.b.interface) {",
+  "test": "cargo test -p nocturne-insights --lib -- checks::l3"
+ },
+ {
+  "name": "the card does not say what it waits for",
+  "file": "ui/src/pages/insights/insight.ts",
+  "old": "if (insight.state === 'resolved' || insight.not_found_at == null) return null;",
+  "new": "if (insight.state !== 'resolved' || insight.not_found_at == null) return null;",
+  "test": "pnpm --dir ui exec vitest run src/pages/insights"
+ }
+]
