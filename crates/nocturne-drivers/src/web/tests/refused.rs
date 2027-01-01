@@ -196,6 +196,24 @@ fn rule_2_a_request_nobody_wrote_and_one_nobody_names() {
 }
 
 #[test]
+fn rule_2_a_dome_that_nobody_could_stop() {
+    let stop = "  stop: [{request: turn, with: {pan: 0}, codes: {move: 9}}]\n";
+    for instead in ["", "  stop: [{onvif: Stop}]\n"] {
+        let told = mistakes(&eye(stop, instead));
+        assert!(
+            told.iter()
+                .any(|line| line.starts_with("use.move[0]") && line.contains("told to stop")),
+            "{instead}: {told:#?}"
+        );
+    }
+    // One that ends by itself needs none, and one may say its own.
+    for ends in ["stops_itself: true", "stops_itself: false, stop: {pan: 0}"] {
+        let file = eye(stop, "").replace("stops_itself: false", ends);
+        assert_eq!(mistakes(&file), Vec::<String>::new(), "{ends}");
+    }
+}
+
+#[test]
 fn rule_3_what_the_policy_does_not_know_and_what_it_would_let_through() {
     refused(
         "^GET /v1/(ask|list)",
@@ -410,6 +428,27 @@ fn rule_7_a_document_known_by_name_only_is_not_written() {
             "known by name only",
         );
     }
+    // A field that stands outside `doc`, where single fields go back.
+    for (old, new) in [
+        ("keys: {text:", "with: {\"clock.zone\": 60}, keys: {text:"),
+        (
+            "text: \"lens[{index}].name\"",
+            "text: \"clock[{index}].name\"",
+        ),
+        (
+            "doc: picture, base: \"lens[{index}]\", keys: {bright",
+            "doc: picture, base: \"clock[{index}]\", keys: {bright",
+        ),
+    ] {
+        let told = mistakes(
+            &eye(old, new).replace("  requests:\n", "  read_only_docs: [clock]\n  requests:\n"),
+        );
+        assert!(
+            told.iter()
+                .any(|line| line.starts_with("settings.") && line.contains("known by name only")),
+            "{new}: {told:#?}"
+        );
+    }
     // Recorded it may be.
     assert_eq!(
         mistakes(&eye(
@@ -581,6 +620,17 @@ fn rule_12_a_pattern_open_at_one_end_and_an_order_in_a_question() {
         "api.requests.restart",
         "password of every camera",
     );
+    for body in [
+        "json: {run: [{what: GetCameraAll}]}",
+        "xml: \"<run><getCameraAll/></run>\"",
+    ] {
+        refused(
+            "restart: {get: \"/v1/restart\"",
+            &format!("restart: {{post: \"/v1/mgr\", {body}"),
+            "api.requests.restart",
+            "password of every camera",
+        );
+    }
     refused(
         "absent: {status: [404]}",
         "absent: {status: [404], empty: 1}",

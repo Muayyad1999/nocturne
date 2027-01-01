@@ -41,6 +41,8 @@ pub enum Unreadable {
     OwnEntities,
     #[error("the answer is not {0}")]
     Not(&'static str),
+    #[error("it answered with a page for people")]
+    Page,
 }
 
 /// A place in an answer.
@@ -1027,6 +1029,16 @@ pub fn xml(text: &str) -> Result<(String, Node), Unreadable> {
         return Err(NOT);
     }
     root.ok_or(NOT)
+}
+
+/// Whether it is a page for a browser. One that is written well is good XML,
+/// and read as that it would be a device with nothing in it.
+pub fn is_page(text: &str) -> bool {
+    let begins = |with: &str| {
+        text.get(..with.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(with))
+    };
+    begins("<!doctype html") || begins("<html")
 }
 
 /// Makes a text harmless inside an XML element. A control sign has no spelling

@@ -255,6 +255,10 @@ impl Make {
         if failed {
             return Heard::of(Outcome::Failed, look.words(reply));
         }
+        // Where a make says "done" at a place and the answer has neither that
+        // nor the data, it is not this make that answered.
+        let says_done =
+            tests.is_some_and(|tests| tests.iter().any(|(path, _)| look.says(path).is_some()));
         let inside = match &dialect.inside {
             None => Some(node),
             Some(path) => match Path::read(path).ok().and_then(|path| node.find(&path)) {
@@ -269,7 +273,11 @@ impl Make {
                 restart_needed: false,
                 ..Heard::of(Outcome::Done, "")
             },
-            None => Heard::of(Outcome::Empty, "it answered without any data"),
+            None if says_done => Heard::of(Outcome::Empty, "it answered without any data"),
+            None => Heard::of(
+                Outcome::Broken,
+                "it answered, and not in the words of this make",
+            ),
         }
     }
 
@@ -342,11 +350,12 @@ fn usual(login: &Login, status: u16) -> Option<Outcome> {
 }
 
 fn is_wrong_language(why: &Unreadable) -> bool {
-    matches!(why, Unreadable::Not(_))
+    matches!(why, Unreadable::Not(_) | Unreadable::Page)
 }
 
 /// Which language it is, by its first sign: a make that answers in lines
-/// answers some questions in JSON.
+/// answers some questions in JSON. One that answers in JSON or in XML does so
+/// always, and what comes in the other is not from it.
 fn parse(dialect: &Dialect, reply: &Reply<'_>) -> Parsed {
     let body = reply
         .body
@@ -364,12 +373,23 @@ fn parse(dialect: &Dialect, reply: &Reply<'_>) -> Parsed {
         b'<' => Language::Xml,
         _ => dialect.answers,
     };
+    let other = match dialect.answers {
+        Language::Json => (language != Language::Json).then_some("JSON"),
+        Language::Xml => (language != Language::Xml).then_some("XML"),
+        Language::Keys => None,
+    };
+    let is_page = std::str::from_utf8(body).is_ok_and(tree::is_page);
     let read = match language {
+        _ if is_page => Err(Unreadable::Page),
+        _ if let Some(own) = other => Err(Unreadable::Not(own)),
         Language::Json => tree::json(body).map(|node| (node, None, None)),
         Language::Xml => match std::str::from_utf8(body) {
-            Ok(text) => {
-                tree::xml(text).map(|(root, node)| (node, Some(root), Some(text.to_string())))
-            }
+            Ok(text) => tree::xml(text).and_then(|(root, node)| {
+                if root.eq_ignore_ascii_case("html") {
+                    return Err(Unreadable::Page);
+                }
+                Ok((node, Some(root), Some(text.to_string())))
+            }),
             Err(_) => Err(Unreadable::Not("XML")),
         },
         // Names in old firmware come in the code page of their country: what
