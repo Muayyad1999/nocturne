@@ -20,6 +20,12 @@ detect:
   priority: -100
 
 cli:
+  # Nobody knows yet what reads the line: the strictest reading there is.
+  typing:
+    characters: ascii
+    help_key: '?'
+    help_as: null
+    longest_line: 253
   # A prompt is at most four words, starts with a name and ends in > # $ or %:
   #   Router#   Router(config-if)#   <HUAWEI>   user@host:~$   [user@host ~]$
   #   [admin@MikroTik] /interface>   RP/0/RP0/CPU0:ios#   FGT60F (global) #
