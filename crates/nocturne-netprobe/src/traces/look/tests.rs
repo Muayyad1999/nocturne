@@ -360,3 +360,48 @@ async fn a_device_that_sends_without_end_is_cut_off() {
     let looked = first_look(&fake, &look).await;
     assert_eq!(looked.left, Some(Left::Enough));
 }
+
+/// What MikroTik's Cloud Hosted Router answered on 1 January 2027, versions 7.16.2 and 6.49.17, asked
+/// by `examples/who_is_there.rs`. The one of version 6 was still making its keys: its SSH port took
+/// the connection and said nothing.
+#[tokio::test(start_paused = true)]
+async fn a_router_is_known_by_its_greetings_and_no_question_for_cameras_is_sent_to_it() {
+    let packs = packs();
+    for (title, ftp, ssh) in [
+        (
+            "RouterOS",
+            "220 MikroTik FTP server (MikroTik 7.16.2) ready\r\n",
+            Some("SSH-2.0-ROSSSH\r\n"),
+        ),
+        (
+            "RouterOS router configuration page",
+            "220 MikroTik FTP server (MikroTik 6.49.17) ready\r\n",
+            None,
+        ),
+    ] {
+        let page = format!("HTTP/1.1 200 OK\r\n\r\n<title>{title}</title>");
+        let fake = Fake::new()
+            .web(80, &[("/", &page)])
+            .greeting(21, ftp.as_bytes())
+            .greeting(23, b"Login: ")
+            .mute(8291);
+        let fake = match ssh {
+            Some(banner) => fake.greeting(22, banner.as_bytes()),
+            None => fake.mute(22),
+        };
+        let looked = first_look(&fake, &Look::new(&packs)).await;
+        assert_eq!(looked.left, None, "{looked:?}");
+        assert_eq!(field(&looked.seen, "http.title"), title);
+        let identity = packs.identify(&looked.seen, 0);
+        assert_eq!(identity.brand.value.as_deref(), Some("mikrotik"));
+        assert!(identity.kind.values().contains(&"router".to_owned()));
+        let asked = questions(&fake);
+        assert!(
+            asked.iter().all(|question| !question.starts_with("80 ")
+                || question == "80 "
+                || question == "80 GET /"
+                || question == "80 GET /favicon.ico"),
+            "{asked:?}"
+        );
+    }
+}

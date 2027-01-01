@@ -122,7 +122,10 @@ fn free_port() -> u16 {
 }
 
 fn is_free(port: u16) -> bool {
-    Plain::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+    // Windows keeps a card's port and everybody's port apart, so both are tried.
+    [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST]
+        .into_iter()
+        .all(|at| Plain::bind((at, port)).is_ok())
 }
 
 /// A socket that hears the group on loopback, as a device there would.
@@ -230,9 +233,16 @@ async fn a_port_somebody_else_holds_is_said_and_the_search_goes_on() {
         packet(device.port, &[To::Group], Some(hear)),
         Targets::Everybody { cards },
     );
+    // Windows lets two programs hear at one port, unless the first forbade it, which takes an
+    // option no safe call sets: there this search hears beside the tool and misses nothing.
+    let said: &[Trouble] = if cfg!(windows) {
+        &[]
+    } else {
+        &[Trouble::PortHeld { port: held }]
+    };
     assert_eq!(
         search.report().troubles,
-        [Trouble::PortHeld { port: held }],
+        said,
         "said before the first answer"
     );
     let heard = search
