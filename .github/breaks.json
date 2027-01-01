@@ -1,0 +1,177 @@
+[
+ {
+  "name": "the list of our own marks is not guarded",
+  "file": "crates/nocturne-identify/src/say.rs",
+  "old": ".replace(['“', '”'], \"\\\"\")",
+  "new": "",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "an unchecked entry does not say so",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "claim.unchecked = true;",
+  "new": "claim.unchecked = false;",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "connected holds for an hour",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "const ONE_ANSWER_MS: u64 = 60_000;",
+  "new": "const ONE_ANSWER_MS: u64 = 3_600_000;",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "no answer takes an old one back",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "State::Value | State::Empty | State::NotSupported",
+  "new": "State::Value | State::Empty | State::NotSupported | State::Timeout",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a radio module names the maker",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "if maker.module {",
+  "new": "if false && maker.module {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "unknown is a person's answer",
+  "file": "crates/nocturne-identify/src/claims.rs",
+  "old": "Some(Kind::Unknown) | None => continue,",
+  "new": "None => continue,",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a serial number is a name",
+  "file": "crates/nocturne-identify/src/certainty.rs",
+  "old": "!serials.contains(&letters(&claim.answers[0]))",
+  "new": "!serials.is_empty() || serials.is_empty()",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a model is worked out",
+  "file": "crates/nocturne-identify/src/identity.rs",
+  "old": "            Question::Model | Question::Serial | Question::Firmware",
+  "new": "            Question::Serial | Question::Firmware",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the name of an address is a key",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "| \"cdp.system_name\" | \"snmp.sys_name\" => {",
+  "new": "| \"cdp.system_name\" | \"snmp.sys_name\" | \"dns.reverse\" => {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "any real network may be called like a lab",
+  "file": "crates/nocturne-identify/src/join.rs",
+  "old": "\"real/\".to_owned()",
+  "new": "String::new()",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "two that speak against each other on two ports: the last one counts",
+  "file": "crates/nocturne-identify/src/device_type.rs",
+  "old": "newest.entry(&one.via)",
+  "new": "newest.entry(\"\")",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a login in the bytes in front",
+  "file": "crates/nocturne-identify/src/packs/read.rs",
+  "old": "carries_a_login(&String::from_utf8_lossy(&bytes_are))",
+  "new": "carries_a_login(\"\")",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a hidden letter is none",
+  "file": "crates/nocturne-identify/src/packs/read.rs",
+  "old": "[b'&', b'#', ..] => Some(&rest[..2]),",
+  "new": "[b'&', b'#', ..] => None,",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a question may go to a printer",
+  "file": "crates/nocturne-identify/src/packs/read.rs",
+  "old": "Ok(port) if PRINTERS.contains(&port) =>",
+  "new": "Ok(port) if PRINTERS.contains(&port) && port == 9100 =>",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "patterns are not counted together",
+  "file": "crates/nocturne-identify/src/packs/sheet.rs",
+  "old": "self.sheet.patterns.set(self.patterns() + size);",
+  "new": "self.sheet.patterns.set(size);",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a name of another maker is taken",
+  "file": "crates/nocturne-identify/src/packs/check.rs",
+  "old": "&& other.id != id",
+  "new": "&& other.id != id && key != \"mac\"",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "an own pack may spoil a known device",
+  "file": "crates/nocturne-identify/src/packs/check.rs",
+  "old": "for case in &before.parts.cases {",
+  "new": "for case in before.parts.cases.iter().take(0) {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a pack that no longer fits is not told",
+  "file": "crates/nocturne-identify/src/packs/shelf.rs",
+  "old": "Err(why) => refused.push(why),",
+  "new": "Err(_) => {}",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "any depth of XML",
+  "file": "crates/nocturne-identify/src/finder/answer.rs",
+  "old": "if open.len() >= DEPTH_MAX {",
+  "new": "if open.len() >= usize::MAX {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a works name is a label",
+  "file": "crates/nocturne-identify/src/finder/mod.rs",
+  "old": "for (field, other) in &self.empty_when {",
+  "new": "for (field, other) in self.empty_when.iter().take(0) {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the next step says: a industrial controller",
+  "file": "crates/nocturne-identify/src/next.rs",
+  "old": ".map(Kind::a)",
+  "new": ".map(|kind| format!(\"a {}\", kind.name()))",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "the first of the collection does not stop the rest",
+  "file": "crates/nocturne-identify/src/packs/index.rs",
+  "old": "first_found |= rule.first_only;",
+  "new": "first_found |= false;",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "an empty folder is a pack",
+  "file": "crates/nocturne-identify/src/packs/mod.rs",
+  "old": "if files.is_empty() {",
+  "new": "if false && files.is_empty() {",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "Cisco's system says router",
+  "file": "crates/nocturne-identify/data/rules/recog.yaml",
+  "old": "gives: {brand: cisco, kind: [router, switch, access_point]}, strength: C, from: recog, note: 'Cisco IOS',",
+  "new": "gives: {brand: cisco, kind: router}, strength: C, from: recog, note: 'Cisco IOS',",
+  "test": "cargo test -p nocturne-identify"
+ },
+ {
+  "name": "a part of any length stands for the whole",
+  "file": "crates/nocturne-identify/src/spelling.rs",
+  "old": "Question::Serial => self.letters.len() >= 6 &&",
+  "new": "Question::Serial =>",
+  "test": "cargo test -p nocturne-identify"
+ }
+]
