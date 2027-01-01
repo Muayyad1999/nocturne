@@ -268,6 +268,52 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
          1860 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
     );
 
+    // The limit itself is allowed, and one second more is not.
+    let mut to_the_second = long_wait.clone();
+    to_the_second.leaving.waits = vec![figure(1440, "c-4")];
+    assert_eq!(timers(&to_the_second).unwrap().return_deadline_s, 1800);
+    to_the_second.leaving.waits = vec![figure(1441, "c-4")];
+    assert_eq!(timers(&to_the_second).unwrap_err().seconds, 1801);
+
+    // Each deadline over the limit has figures of its own, and every one is
+    // named: both have to be put right before the link can be moved.
+    let mut two = plan();
+    two.management_returns = vec![figure(600, "c-3")];
+    two.leaving = long_wait.leaving.clone();
+    let refused = timers(&two).unwrap_err();
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 2190)
+    );
+    assert_eq!(
+        refused.to_string(),
+        "this link's far end took 600 s to answer after its link came back on 2026-11-21, and this \
+         link's master waited 1500 s for radar on 5755/40 on 2026-11-21; Nocturne will not wait \
+         2190 s: no deadline may exceed 1800 s, and a time this link has shown is never shortened"
+    );
+
+    // The guard's delay holds the wait for the slave and the far end's answer:
+    // where it alone is over the limit, both figures made it.
+    let mut together = plan();
+    together.follows = vec![follow(200, "c-8", NOV_21)];
+    together.management_returns = vec![figure(400, "c-9")];
+    let refused = timers(&together).unwrap_err();
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 600 + 1200 + 60 + 120 + 30)
+    );
+    assert_eq!(
+        refused.because,
+        vec![
+            Because::Follow {
+                figure: follow(200, "c-8", NOV_21)
+            },
+            Because::ManagementReturn {
+                figure: figure(400, "c-9")
+            }
+        ]
+    );
+
     // Of several deadlines over the limit, the longest is the one named: a
     // 650 s figure makes the follow 1950 s, the guard's delay 2280 s and the
     // way home 3900 s.
@@ -279,21 +325,18 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
         (Deadline::Return, 3900)
     );
 
-    // The day a refusal names is the figure's day in UTC, whatever the
-    // machine's zone: the last millisecond of 21 November and the first of
-    // the 22nd, a leap day, and a figure from before 1970.
-    let day = |at: i64| {
-        let mut input = plan();
-        input.follows = vec![follow(301, "c-6", at)];
-        let sentence = timers(&input).unwrap_err().to_string();
-        let on = sentence.find(" on ").expect("a day") + 4;
-        sentence[on..on + 10].to_string()
-    };
-    let midnight = NOV_21 + 76_800_000;
-    assert_eq!(day(midnight - 1), "2026-11-21");
-    assert_eq!(day(midnight), "2026-11-22");
-    assert_eq!(day(1_835_438_400_000), "2028-02-29");
-    assert_eq!(day(-1), "1969-12-31");
+    // Of two as long, the one that passes first: a follow of 909 s with a far
+    // end that takes 699 s to answer holds the guard for as long as the way
+    // home may take.
+    let mut level = plan();
+    level.follows = vec![follow(303, "c-6", NOV_21)];
+    level.management_returns = vec![figure(233, "c-7")];
+    let refused = timers(&level).unwrap_err();
+    assert_eq!(909 + 699 + 60 + 120 + 30, 2 * 909);
+    assert_eq!(
+        (refused.deadline, refused.seconds),
+        (Deadline::GuardDelay, 1818)
+    );
 
     // Where no figure of the link is to blame, the refusal says so.
     let mut settings_alone = plan();
@@ -304,6 +347,84 @@ fn a_deadline_over_the_limit_is_refused_with_the_figure_that_made_it() {
         refused.to_string(),
         "the profile's estimates and the settings would make the way home 2000 s; no deadline may exceed 1800 s"
     );
+}
+
+/// The day the refusal of a plan names for a follow figure taken at `at`.
+fn day_named(at: i64) -> String {
+    let mut input = plan();
+    input.follows = vec![follow(301, "c-1", at)];
+    let sentence = timers(&input).unwrap_err().to_string();
+    let on = sentence.find(" on ").expect("a day") + 4;
+    sentence[on..on + 10].to_string()
+}
+
+#[test]
+fn the_day_a_refusal_names_is_the_calendars_day_in_utc() {
+    // Whatever the machine's zone: the last millisecond of 21 November and the
+    // first of the 22nd, a leap day, and a figure from before 1970.
+    let midnight = NOV_21 + 76_800_000;
+    assert_eq!(day_named(midnight - 1), "2026-11-21");
+    assert_eq!(day_named(midnight), "2026-11-22");
+    assert_eq!(day_named(1_835_438_400_000), "2028-02-29");
+    assert_eq!(day_named(-1), "1969-12-31");
+
+    // Eight centuries counted month by month, as a calendar on a wall has
+    // them: the first and the last moment of every month. 1700, 1800, 1900,
+    // 2100, 2200 and 2300 are no leap years, 1600, 2000 and 2400 are.
+    let leap = |year: i64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let mut first_day = -135_140;
+    for year in 1600..=2400 {
+        if year == 1970 {
+            assert_eq!(first_day, 0, "the premise: days are counted from 1970");
+        }
+        let february = if leap(year) { 29 } else { 28 };
+        let months = [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        for (month, length) in (1..).zip(months) {
+            let first = first_day * 86_400_000;
+            let last = first + length * 86_400_000 - 1;
+            assert_eq!(day_named(first), format!("{year}-{month:02}-01"));
+            assert_eq!(day_named(last), format!("{year}-{month:02}-{length}"));
+            first_day += length;
+        }
+    }
+}
+
+#[test]
+fn a_flagged_figure_is_named_where_it_lengthened_the_wait_and_as_cut_where_it_wanted_more() {
+    // Flagged for a restart that cannot be ruled out, and for a list whose
+    // length is known now and was not when the figure was taken.
+    let may_include_restart = |seconds| flagged(seconds, "c-1");
+    let length_unknown_then = |seconds| FollowFigure {
+        scan_list_len: None,
+        ..follow(seconds, "c-1", NOV_21)
+    };
+    let set_by = |figure: &FollowFigure| {
+        let mut input = plan();
+        input.follows = vec![figure.clone()];
+        let timers = timers(&input).unwrap();
+        (timers.follow_deadline_s, timers.follow)
+    };
+    // Three times 60 s is the profile's estimate, which stands without it.
+    for longest in [may_include_restart(60), length_unknown_then(60)] {
+        assert_eq!(
+            set_by(&longest),
+            (180, FollowBasis::EstimateAboveFigures { longest })
+        );
+    }
+    // Three times 300 s is all the room the limit leaves: nothing was taken
+    // from it. Of one second more, something is.
+    for (seconds, capped) in [(300, false), (301, true)] {
+        let figure = may_include_restart(seconds);
+        assert_eq!(
+            set_by(&figure),
+            (900, FollowBasis::MayIncludeRestart { figure, capped })
+        );
+        let figure = length_unknown_then(seconds);
+        assert_eq!(
+            set_by(&figure),
+            (900, FollowBasis::LengthKnownOnOneSide { figure, capped })
+        );
+    }
 }
 
 #[test]
@@ -381,6 +502,84 @@ fn a_follow_figure_that_may_include_a_restart_never_refuses_the_link() {
 }
 
 #[test]
+fn a_follow_figure_whose_list_length_is_known_on_one_side_only_is_flagged() {
+    // A slave once took 305 s to follow, with three entries in its list, and
+    // its uptime was read: the figure holds no restart. Its list cannot be
+    // read now, so whether 305 s says anything of the list it walks today
+    // cannot be told. Counted as it is, three times it would make the way
+    // home 1830 s and refuse the plan; forgotten, the next move would wait
+    // the estimate alone. Flagged, it lengthens the follow as far as the
+    // limit allows, refuses nothing, and counts as an estimate.
+    let one_side_words =
+        "set by a figure measured while the slave's list length was not known on both sides";
+    let mut known_then = plan();
+    known_then.scan_list_len = None;
+    known_then.follows = vec![follow(305, "c-1", NOV_21)];
+    let flagged_then = timers(&known_then).expect("a flagged figure never refuses the plan");
+    assert_eq!(flagged_then.follow_deadline_s, 900);
+    assert_eq!(flagged_then.return_deadline_s, 1800);
+    assert!(!flagged_then.measured);
+    assert_eq!(flagged_then.follow.words(), one_side_words);
+
+    // The reverse: a way home that read nothing of a list never read, and a
+    // list read now.
+    let mut known_now = plan();
+    known_now.follows = vec![FollowFigure {
+        scan_list_len: None,
+        ..follow(305, "c-1", NOV_21)
+    }];
+    let flagged_now = timers(&known_now).expect("a flagged figure never refuses the plan");
+    assert_eq!(flagged_now.follow_deadline_s, 900);
+    assert!(!flagged_now.measured);
+    assert_eq!(flagged_now.follow.words(), one_side_words);
+
+    // Under the cap it is taken as it is, and still counts as an estimate.
+    known_then.follows = vec![follow(100, "c-1", NOV_21)];
+    let modest = timers(&known_then).unwrap();
+    assert_eq!((modest.follow_deadline_s, modest.measured), (300, false));
+    assert_eq!(modest.follow.words(), one_side_words);
+
+    // A figure flagged both ways is named for both.
+    known_then.follows = vec![flagged(100, "c-1")];
+    assert_eq!(
+        timers(&known_then).unwrap().follow.words(),
+        "set by a figure that may include a restart of the slave and was measured while the \
+         slave's list length was not known on both sides"
+    );
+
+    // Unknown then and unknown now still count as the same length: the
+    // figure is not flagged, sets a measured deadline, and a long one is
+    // refused with it.
+    let mut neither = plan();
+    neither.scan_list_len = None;
+    neither.follows = vec![FollowFigure {
+        scan_list_len: None,
+        ..follow(250, "c-1", NOV_21)
+    }];
+    let same = timers(&neither).unwrap();
+    assert_eq!((same.follow_deadline_s, same.measured), (750, true));
+    neither.follows[0].seconds = 305;
+    let refused = timers(&neither).unwrap_err();
+    assert_eq!(refused.seconds, 1830);
+    assert_eq!(
+        refused.because,
+        vec![Because::Follow {
+            figure: neither.follows[0].clone()
+        }]
+    );
+
+    // Known on both sides at another length, it is still forgotten.
+    let mut longer = plan();
+    longer.scan_list_len = Some(4);
+    longer.follows = vec![follow(305, "c-1", NOV_21)];
+    let forgotten = timers(&longer).unwrap();
+    assert_eq!(forgotten.follow_deadline_s, 180);
+    assert!(
+        matches!(forgotten.follow, FollowBasis::Estimate { ref forgotten } if forgotten.len() == 1)
+    );
+}
+
+#[test]
 fn measured_is_true_only_where_a_measured_figure_set_the_deadline() {
     let measured = |follows: Vec<FollowFigure>| {
         let mut input = plan();
@@ -411,5 +610,89 @@ fn measured_is_true_only_where_a_measured_figure_set_the_deadline() {
     assert_eq!(
         measured(vec![flagged(100, "c-1"), follow(100, "c-2", NOV_28)]),
         (300, true)
+    );
+}
+
+#[test]
+fn the_order_of_the_figures_never_decides_what_set_a_deadline() {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let in_every_order = |input: &TimerInput| {
+        let mut answers = Vec::new();
+        for order in orders {
+            let mut given = input.clone();
+            given.follows = order.map(|i| input.follows[i].clone()).to_vec();
+            given.management_returns = order.map(|i| input.management_returns[i].clone()).to_vec();
+            given.leaving.waits = order.map(|i| input.leaving.waits[i].clone()).to_vec();
+            answers.push(timers(&given));
+        }
+        assert!(answers.iter().all(|answer| *answer == answers[0]));
+        answers.swap_remove(0)
+    };
+
+    // Of equal times the latest is named; of those of one moment, the one of
+    // the first change.
+    let at = |figure: Figure, at: i64| Figure { at, ..figure };
+    let mut input = plan();
+    input.follows = vec![
+        follow(100, "c-1", NOV_21),
+        follow(100, "c-2", NOV_28),
+        follow(100, "c-3", NOV_28),
+    ];
+    input.management_returns = vec![
+        at(figure(50, "c-2"), NOV_21),
+        at(figure(50, "c-1"), NOV_21),
+        at(figure(50, "c-3"), NOV_21),
+    ];
+    input.leaving.radar = Radar::Radar;
+    input.leaving.waits = vec![
+        at(figure(70, "c-3"), NOV_28),
+        at(figure(70, "c-1"), NOV_21),
+        at(figure(70, "c-2"), NOV_21),
+    ];
+    let named = in_every_order(&input).unwrap();
+    assert_eq!(
+        named.follow,
+        FollowBasis::Measured {
+            figure: input.follows[1].clone()
+        }
+    );
+    assert_eq!(
+        named.management,
+        ManagementBasis::Measured {
+            figure: input.management_returns[1].clone()
+        }
+    );
+    assert_eq!(
+        named.wait,
+        WaitBasis::Measured {
+            figure: input.leaving.waits[0].clone()
+        }
+    );
+
+    // Told apart by their flags alone: a restart that cannot be ruled out,
+    // and a list whose length was read then and is not now.
+    input.scan_list_len = None;
+    input.follows = vec![
+        flagged(100, "c-1"),
+        follow(100, "c-1", NOV_21),
+        FollowFigure {
+            scan_list_len: None,
+            ..flagged(100, "c-1")
+        },
+    ];
+    let named = in_every_order(&input).unwrap();
+    assert_eq!(
+        named.follow,
+        FollowBasis::LengthKnownOnOneSide {
+            figure: input.follows[0].clone(),
+            capped: false
+        }
     );
 }

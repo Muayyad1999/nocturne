@@ -86,7 +86,7 @@ export interface ConfigBackupParams {
   /** Defaults to running, plus startup when the `backup_startup` setting is on. */
   kinds?: ConfigKind[];
   /** Who asked: `user` (default), `schedule`, `assistant` or `system`. */
-  origin?: 'user' | 'schedule' | 'assistant' | 'system';
+  origin?: 'user' | 'schedule' | 'assistant' | 'system' | 'automation' | 'trigger';
 }
 
 /** A device a job could not do anything with, and why. */

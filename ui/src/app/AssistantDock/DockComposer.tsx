@@ -7,9 +7,10 @@ export interface DockComposerProps {
   /**
    * Receives the trimmed message. Returning `false` keeps the text in the
    * field: nothing a person typed is thrown away because the application was
-   * not ready for it.
+   * not ready for it. Whoever finds out only later answers with a promise,
+   * and `false` from it puts the text back.
    */
-  onSubmit?: (message: string) => boolean | void;
+  onSubmit?: (message: string) => boolean | void | Promise<boolean>;
   /** Nothing can be sent right now. Say why in `placeholder`. */
   disabled?: boolean;
   /** A reply is in progress: sending is held back, typing is not. */
@@ -53,8 +54,15 @@ export function DockComposer({
 
   const send = () => {
     if (!canSend) return;
-    if (onSubmit?.(message) === false) return;
+    const taken = onSubmit?.(message);
+    if (taken === false) return;
     setText('');
+    if (taken instanceof Promise) {
+      void taken.then((sent) => {
+        // Above what was typed in the meantime, which is not lost either.
+        if (!sent) setText((since) => (since.trim() ? `${message}\n\n${since}` : message));
+      });
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
