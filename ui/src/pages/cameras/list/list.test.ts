@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { COLUMNS } from '../frame/parts';
 import { rowOf, whereOf } from '../testing';
+import { stays } from '../offers';
 import { carrierLine } from '../words/list';
+import { partsOfLine } from '../words/place';
 import { sheetOf, separatorOf } from './export';
 import { filterOf, isFiltered, paramsOf, withPart } from './filter';
 import { groupsOf } from './group';
@@ -26,6 +28,30 @@ describe('the address of the list', () => {
     const search = withPart(new URLSearchParams('q=gate&by=tag'), 'word', 'silent');
     expect(search.toString()).toBe('q=gate&by=tag&word=silent');
     expect(withPart(search, 'q', null).toString()).toBe('by=tag&word=silent');
+  });
+});
+
+describe('the line of a place', () => {
+  it('is cut behind the port and never before it', () => {
+    const line = 'SW-B2 Gi1/0/7, alone there: directly, or through something nobody can read';
+    expect(partsOfLine(whereOf(), line)).toEqual([
+      'SW-B2 ',
+      'Gi1/0/7',
+      ', alone there: directly, or through something nobody can read',
+    ]);
+    const attic = whereOf({ box: { name: 'ATTIC-B', port: '3' } });
+    expect(partsOfLine(attic, 'port 3 (list, today)')).toEqual(['', 'port 3', ' (list, today)']);
+    expect(partsOfLine(whereOf({ switch: undefined }), 'In no table.')).toBeNull();
+  });
+
+  it('opens its form over the list as it is filtered', () => {
+    const here = { pathname: '/cameras', search: '?place=Building+B&by=tag' };
+    expect(stays(here, '/cameras?box=core&port=Gi1%2F0%2F8')).toBe(
+      '/cameras?place=Building+B&by=tag&box=core&port=Gi1%2F0%2F8',
+    );
+    // A group of the coverage is another list, and another page is another page.
+    expect(stays(here, '/cameras?group=behind')).toBe('/cameras?group=behind');
+    expect(stays({ pathname: '/cameras/c/gate', search: '?edit=1' }, '/cameras?box=core')).toBe('/cameras?box=core');
   });
 });
 

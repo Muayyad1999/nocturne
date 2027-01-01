@@ -50,7 +50,7 @@ export function StateText({ row }: { row: CameraRow }) {
 /** Below headings that name the building and the switch, rows do not repeat them. */
 export function underHeadings(columns: readonly CameraColumn[]): CameraColumn[] {
   return columns.map((column) =>
-    column.id === 'port' ? { ...column, cell: (row) => <PlaceCell under where={row.where} /> } : column,
+    column.id === 'port' ? { ...column, cell: (row) => <PlaceCell under of={row.name} where={row.where} /> } : column,
   );
 }
 
@@ -122,7 +122,7 @@ export const columns: CameraColumn[] = [
     width: 300,
     compare: byPort,
     text: (row) => row.where.line,
-    cell: (row) => <PlaceCell where={row.where} />,
+    cell: (row) => <PlaceCell of={row.name} where={row.where} />,
   },
   {
     id: 'address',

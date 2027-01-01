@@ -98,6 +98,29 @@ it('each count is a filter and what makes it smaller stands beside it', async ()
   expect(asked('cameras.list').at(-1)?.params).toMatchObject({ group: 'behind' });
 });
 
+it('a small switch is one press in the row that offers it, and in no other', async () => {
+  const offers = [
+    { label: 'Plugged in directly', does: { method: 'cameras.save', params: { rows: [] } } },
+    {
+      label: 'A small switch stands between: name it',
+      does: { go: '/cameras?box=sw-b2&port=Gi1%2F0%2F7' },
+      beside: 'Small switch',
+    },
+  ];
+  const line = 'SW-B2 Gi1/0/7, alone there · Building B';
+  const gate = rowOf('Gate', { where: whereOf({ exact: false, line, under: 'Gi1/0/7, alone there', offers }) });
+  engine.answers.set('cameras.list', () => listOf([gate, ROWS[1]!]));
+  await mount(<CameraListPage />, '/cameras?place=Building+B');
+  // The heading above it has the switch and the building.
+  const cell = document.querySelector('[title="SW-B2 Gi1/0/7, alone there · Building B"]');
+  expect(cell?.textContent).toBe('~Gi1/0/7, alone there');
+  const all = [...document.querySelectorAll<HTMLElement>('table button')].filter((one) => one.textContent === 'Small switch');
+  expect(all.map((one) => one.getAttribute('aria-label'))).toEqual(['A small switch stands between: name it, Gate']);
+  expect(all[0]?.tabIndex).toBe(0);
+  await press('A small switch stands between: name it, Gate');
+  expect(addressNow()).toBe('/cameras?place=Building+B&box=sw-b2&port=Gi1%2F0%2F7');
+});
+
 it('nothing found is not the same as nothing there, and a failure is neither', async () => {
   engine.answers.set('cameras.list', () => ({ ...listOf([]), total: 0 }));
   await mount(<CameraListPage />, '/cameras?q=nobody');

@@ -117,6 +117,19 @@ test('forty rows of a spreadsheet are cameras a minute later, and its passwords 
   await dialog.getByLabel('Hangs on, ATTIC-B').fill('SW-B2 Gi1/0/12');
   await expect(dialog.getByRole('checkbox', { name: /passwords? of the list into the vault/ })).not.toBeChecked();
 
+  // A line out of a head, with the login behind the address. Nobody sees it.
+  await dialog.getByLabel('The list').fill(`Gate 3 192.0.2.14 admin ${MARKED.password}\nYard 192.0.2.15 north door`);
+  await expect(dialog.getByRole('button', { name: 'Add 2 cameras' })).toBeVisible();
+  const table = dialog.getByRole('table', { name: 'What would happen' });
+  await expect(table.getByText(/may be a login/)).toHaveCount(2);
+  await expect(table).not.toContainText(MARKED.password);
+  await table.getByRole('row', { name: /Yard/ }).getByRole('button', { name: /take it as a note/ }).click();
+  await expect(table.getByText('Note: north door')).toBeVisible();
+  await expect(table.getByText(/may be a login/)).toHaveCount(1);
+  await dialog.getByLabel('The list').fill(SHEET);
+  await dialog.getByLabel('Building, ATTIC-B').fill('Building B');
+  await dialog.getByLabel('Hangs on, ATTIC-B').fill('SW-B2 Gi1/0/12');
+
   const begun = Date.now();
   await dialog.getByRole('button', { name: 'Add 40 cameras' }).click();
   const result = page.getByRole('dialog', { name: 'What became of the list' });
@@ -137,7 +150,8 @@ test('each row says where it hangs, or in words that nobody knows', async ({ pag
   await open(page, '/cameras');
   const attic = rowOf(page, 'Attic 3');
   await expect(attic).toContainText('Building B');
-  await expect(attic).toContainText('ATTIC-B port 3');
+  await expect(attic).toContainText('port 3 (list, today)');
+  await expect(attic.getByRole('link')).toHaveAttribute('title', /ATTIC-B port 3/);
   // The box cannot be asked, and the heading over its cameras says so.
   await expect(grid(page).getByText(/cannot be asked itself, on SW-B2 Gi1\/0\/12/)).toBeVisible();
 
@@ -221,9 +235,10 @@ test('ports read off a box are pasted beside its cameras', async ({ page }) => {
   await pasteInto(first, '21\n22\n');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
-  await expect(grid(page).getByText(/ATTIC-B port 21/)).toBeVisible();
+  // Under the heading of the box only the port is said.
+  await expect(grid(page).getByText(/^port 21 \(/)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(grid(page).getByText(/ATTIC-B port 21/)).toHaveCount(0);
+  await expect(grid(page).getByText(/^port 21 \(/)).toHaveCount(0);
 });
 
 test('a selection keeps its name, and gets its place with one dialog', async ({ page }) => {
@@ -244,7 +259,7 @@ test('a selection keeps its name, and gets its place with one dialog', async ({ 
   await place.getByLabel('Building').fill('Hall');
   await place.getByRole('button', { name: 'Save' }).click();
   await expect(place).toBeHidden();
-  await expect(rowOf(page, 'Hall 2')).toContainText('HALL-BOX');
+  await expect(rowOf(page, 'Hall 2').getByRole('link')).toHaveAttribute('title', /HALL-BOX/);
 
   await page.getByRole('button', { name: 'Keep…' }).click();
   const keep = page.getByRole('dialog', { name: 'Keep this by name' });

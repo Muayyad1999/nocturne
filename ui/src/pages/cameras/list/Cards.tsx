@@ -63,7 +63,7 @@ export function Cards({ rows, groups, loading, selected, onSelect, empty }: Card
                     </span>
                   </Link>
                   <StateText row={row} />
-                  <PlaceCell whole where={row.where} />
+                  <PlaceCell whole of={row.name} where={row.where} />
                 </div>
               </li>
             ))}

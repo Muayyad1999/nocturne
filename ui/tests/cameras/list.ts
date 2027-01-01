@@ -94,7 +94,7 @@ export const tasks: Task[] = [
     presses: 4,
     run: async (hands, page) => {
       await hands.click('Cameras', 'link');
-      await hands.click(/^A small switch stands between/, 'button', /\bGate B\b/);
+      await hands.click('A small switch stands between: name it, Gate B');
       // Which port, and the building of its switch: only the name is missing.
       const form = page.getByRole('dialog', { name: 'What is on SW-B2 Gi1/0/1?' });
       await expect(form.getByLabel('Building')).toHaveValue('Building B');

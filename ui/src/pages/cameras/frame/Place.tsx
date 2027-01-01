@@ -110,7 +110,16 @@ export function PlaceLine({ where, whole, under }: { where: Where; whole?: boole
  * The line in a list, and beside it what is so often the answer that it is one
  * press: that a small switch stands between.
  */
-export function PlaceCell(props: { where: Where; whole?: boolean; under?: boolean }) {
+export function PlaceCell({
+  of,
+  ...props
+}: {
+  /** The camera: one button a row, and each says for which. */
+  of: string;
+  where: Where;
+  whole?: boolean;
+  under?: boolean;
+}) {
   const offers = useOffers();
   const beside = props.where.offers?.filter((offer) => offer.beside) ?? [];
   if (beside.length === 0) return <PlaceLine {...props} />;
@@ -122,7 +131,7 @@ export function PlaceCell(props: { where: Where; whole?: boolean; under?: boolea
           key={offer.label}
           size="sm"
           className={styles.beside}
-          aria-label={offer.label}
+          aria-label={`${offer.label}, ${of}`}
           title={offer.label}
           loading={offers.busy}
           onDoubleClick={(event) => event.stopPropagation()}
