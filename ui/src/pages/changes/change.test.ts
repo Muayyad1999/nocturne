@@ -90,6 +90,9 @@ describe('stepper', () => {
       const rows = stepper(result('applying', ...steps), { guard: true, noWayBack: true });
       expect(rows.map((row) => row.name)).toEqual(steps.map(([name]) => name));
     }
+    // The engine's word is enough where the plan says nothing of it.
+    const told = stepper(result('applying', ...before, ['verify', false], ['way back', false]), {});
+    expect(told.at(-1)).toMatchObject({ name: 'way back', status: 'failed' });
     // As long as nothing has failed it goes on like any other.
     const rows = stepper(result('applying', ...before), { noWayBack: true });
     expect(rows.find((row) => row.status === 'running')?.name).toBe('apply');
