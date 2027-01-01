@@ -706,7 +706,7 @@ async fn a_device_that_was_down_when_the_shift_began_is_down_since_it_went_down(
 }
 
 /// Polled every minute, and only ever logged in to, which is done every five:
-/// two minutes in three say nothing of it, and nothing was missed.
+/// four minutes in five say nothing of it, and nothing was missed.
 #[tokio::test]
 async fn a_device_that_is_only_logged_in_to_is_told_by_its_logins() {
     let lab = lab(&[], With::all()).await;
@@ -764,6 +764,51 @@ async fn a_device_that_is_only_logged_in_to_is_told_by_its_logins() {
             .iter()
             .any(|event| event["devices"].as_array().unwrap().len() == 2),
         "one cut, noticed by two logins: {happened:#?}"
+    );
+}
+
+/// The beginning is looked for a day back first. The first login of that day
+/// comes minutes into it, and those minutes are no sign that it was well
+/// before them.
+#[tokio::test]
+async fn a_device_seen_by_its_logins_that_is_down_for_more_than_a_day_is_down_since_then() {
+    let lab = lab(&[], With::all()).await;
+    let app = &lab.app;
+    let now = now_ms();
+    let since = now - HOUR;
+    let device = rpc(
+        app,
+        "devices.create",
+        json!({"name": "OLD", "address": "10.0.0.1", "transport": "ssh",
+               "monitor": {"enabled": true, "icmp": false, "snmp": false, "interval_s": 60}}),
+    )
+    .await;
+    let id = device["id"].as_str().unwrap();
+    backdate(app, id, since - 40 * HOUR);
+    reachability(
+        app,
+        id,
+        since - 31 * HOUR,
+        &format!(
+            "{}{}{}",
+            "....1".repeat(12),
+            "....0".repeat(18 * 12),
+            "0....".repeat(13 * 12)
+        ),
+    );
+    app.store().samples_maintain(now).unwrap();
+
+    let handover = rpc(
+        app,
+        "handover.generate",
+        json!({"since": since, "until": now}),
+    )
+    .await;
+    let old = &handover["devices"]["went_down"][0];
+    assert!(
+        (old["at"].as_i64().unwrap() - (since - 30 * HOUR)).abs() <= 10 * MINUTE,
+        "{} h before the shift: {old}",
+        (since - old["at"].as_i64().unwrap()) as f64 / HOUR as f64
     );
 }
 
