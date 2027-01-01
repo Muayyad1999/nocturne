@@ -545,7 +545,8 @@ Per device (in `options.parallel` lanes, in target order):
    switched off by the change where the change could not be predicted, and the
    check names it instead of failing; where the plan could be predicted, the
    plan says which interfaces that may be. One that is down and still switched
-   on fails the check either way.
+   on fails the check either way. A neighbour that was heard on an interface
+   switched off like this is named too, and is not one that was lost.
 7. **Rollback** = send the plan's `rollback` commands, re-read, and require
    the running-config to equal the pre-change version; if the stored rollback
    is not enough, compute `remediate(now, before)` and apply that. Report
@@ -664,7 +665,9 @@ there is no other way to have commands worked out. What follows from a no:
   `config.restore` and `config.drift.fix` (`unsupported`). `config.drift`
   still shows the difference, with no commands and the sentence as a warning.
   A plan worked out before the device type said no is refused when it is
-  applied, before anything is sent.
+  applied, before anything is sent. One of typed lines from that time goes
+  through like any other, without the name being asked for again; the way back
+  it had worked out is not sent.
 * **Typed lines go through.** The plan carries `no_way_back`, no `rollback`,
   the warning about the missing dead-man switch and the typed confirmation.
 * **No way back is sent**, after no failure: not after a refused line, a
@@ -672,8 +675,10 @@ there is no other way to have commands worked out. What follows from a no:
   The target ends `left_as_is` and its `error` says which lines the device
   accepted, which one it refused and which were not sent; `difference` shows
   what is different, read from the device; `after_version_id` is the
-  configuration it was left with. Only when no line was accepted and the
-  configuration reads the same as before does the target end `failed`. After a
+  configuration it was left with. On a type with a `commit`, lines that were
+  never committed are said to have had no effect, and not to be on the
+  device. Only when no line was accepted and the configuration reads the same
+  as before does the target end `failed`. After a
   lost session the device is reached again and only read; one that is not
   reached again is `left_as_is` too, with "may be half-changed" and no
   `difference`: what it holds is not known.
