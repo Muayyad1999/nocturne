@@ -1,0 +1,79 @@
+[
+ {
+  "name": "an operation the stack lacks counts as checked",
+  "file": "crates/nocturne-drivers/src/radio/schema.rs",
+  "old": "            || !self.has_operation(operation)\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a step without a map fills what the tables fill",
+  "file": "crates/nocturne-drivers/src/collect.rs",
+  "old": "                            radio::strip(platform, step, row);\n",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a cap of 0 is accepted",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if cap.equals == 0 {",
+  "new": "if cap.equals == 0 && cap.property.is_empty() {",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a radio's name may be two",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "if matches!(name, INTERFACE | \"default_name\") && admits",
+  "new": "if matches!(name, INTERFACE | \"default_name\") && in_quotes && !in_quotes && admits",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a revert may reboot the device",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "                && verdict.class > CommandClass::Change\n",
+  "new": "                && verdict.class > CommandClass::Dangerous\n",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a layout may have its centre anywhere",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "(offset <= most && (most - offset) % 20 == 0)",
+  "new": "offset <= most",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a choosing master that is elsewhere is no longer choosing",
+  "file": "crates/nocturne-drivers/src/radio/rows.rs",
+  "old": "    if !chooses {\n        row.remove(\"auto_channel\");\n    }\n",
+  "new": "    row.remove(\"auto_channel\");\n",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a change may rest on no list of allowed channels",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "(\"allowed\", stack.allowed.is_some(), channel)",
+  "new": "(\"allowed\", stack.allowed.is_some(), false)",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "a change may leave the country unread",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "    \"country\",\n    \"regulatory_mode\",\n    \"configured_frequency\",\n    \"configured_width\",\n    \"managed_by\",\n    \"auto_channel\",\n    \"virtual_of\",\n    \"default_name\",\n];",
+  "new": "    \"regulatory_mode\",\n    \"configured_frequency\",\n    \"configured_width\",\n    \"managed_by\",\n    \"auto_channel\",\n    \"virtual_of\",\n    \"default_name\",\n    \"mode\",\n];",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "merge_on is not looked for among the mapped fields",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "Some(key) if !step.map.contains_key(key)",
+  "new": "Some(key) if key.is_empty()",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ },
+ {
+  "name": "the radio of a read is not asked for its name",
+  "file": "crates/nocturne-drivers/src/radio/check.rs",
+  "old": "self.names_its_radio(key, line);",
+  "new": "",
+  "test": "cargo test -p nocturne-drivers --lib radio::section_tests"
+ }
+]
