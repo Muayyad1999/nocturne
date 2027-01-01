@@ -190,6 +190,18 @@ async fn what_the_older_table_numbers_is_told_from_the_numbers_in_it() {
             "{version}: {table:?}"
         );
     }
+
+    // Port 3 and interface 3 are both members of the bridge on the older one,
+    // and nothing else says which is meant: the type does.
+    let mut mib = Mib::recorded(RECORDED[0].1);
+    mib.without(oids::DOT1Q_TP_FDB_TABLE)
+        .without(oids::DOT1D_TP_FDB_TABLE)
+        .learned_plain("02:00:00:00:c0:99", 3);
+    let setup = router(&mib).await;
+    assert_eq!(
+        setup.mac_table().await,
+        [entry(None, "02:00:00:00:c0:99", "trunk1")]
+    );
 }
 
 #[tokio::test]
