@@ -119,6 +119,37 @@ async fn every_shape_of_secret_is_hidden_by_config_get() {
     assert!(!shown["version"].to_string().contains("secret"));
 }
 
+/// Somebody made a device type whose secrets only it knows, and then the type
+/// was gone, or the device was no longer said to be one.
+#[tokio::test]
+async fn a_device_nobody_can_say_the_type_of_is_read_with_the_rules_of_every_type() {
+    let lab = lab(&["SW1"]).await;
+    let sw1 = lab.id("SW1");
+    nocturne_app::profiles::save(
+        &lab.app,
+        "id: tabby\nname: Tabby\nvendor: Test\nos: Cat\ncli:\n  prompt: '^cat# '\n\
+         config:\n  running: 'show run'\n  secrets: ['squeak (?P<secret>\\S+)']\n",
+    )
+    .expect("a device type");
+    let version = store(&lab.app, &sw1, "hostname CAT\nsqueak Wh1skers\n");
+    for profile in ["tabby", "", "siamese"] {
+        let mut device: nocturne_app::model::Device =
+            lab.app.store().require("devices", &sw1, "device").unwrap();
+        device.profile = profile.into();
+        lab.app.store().put("devices", &sw1, &device).unwrap();
+        for (method, params) in [
+            ("config.get", json!({"version_id": version})),
+            ("config.latest", json!({"device_id": sw1})),
+        ] {
+            let shown = lab.app.rpc(method, params).await.expect("the text");
+            assert_eq!(
+                shown["text"], "hostname CAT\nsqueak <secret:1>\n",
+                "{method} as `{profile}`"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn unredacted_text_must_be_asked_for_and_is_audited() {
     let lab = lab(&["SW1"]).await;

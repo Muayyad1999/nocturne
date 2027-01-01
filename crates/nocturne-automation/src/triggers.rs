@@ -22,7 +22,7 @@ use crate::model::{ActionCall, Trigger};
 use crate::schedules;
 use crate::settings::Settings;
 use crate::state::AutomationState;
-use crate::{db, locked};
+use crate::{db, locked, redact};
 
 /// How often pending triggers are checked.
 const TICK: Duration = Duration::from_millis(250);
@@ -327,12 +327,14 @@ async fn sweep(app: &App) {
             let job_id = match outcome {
                 Ok((job_id, result)) => {
                     if let Err(err) = &result {
-                        tracing::warn!(trigger = %trigger.name, %err, "a trigger's action failed");
+                        let err = redact::written_down(&app, &err.to_string());
+                        tracing::warn!(trigger = %trigger.name, err, "a trigger's action failed");
                     }
                     job_id
                 }
                 Err(err) => {
-                    tracing::warn!(trigger = %trigger.name, %err, "a trigger could not run");
+                    let err = redact::written_down(&app, &err.to_string());
+                    tracing::warn!(trigger = %trigger.name, err, "a trigger could not run");
                     None
                 }
             };

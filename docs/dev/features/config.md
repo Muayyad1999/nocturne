@@ -60,7 +60,11 @@ Engines: `nocturne-drivers` (`session::CliSession::fetch_config`,
 | `config.export` | `{dir, filter?, redact?: false}` → writes `<dir>/<device name>.<kind>.cfg`; local access only; refuses a non-empty directory that is not a previous export (marker file) |
 | `config.delete` | `{device_id}` or `{version_ids}` → removes stored versions (not pinned ones) |
 
-Redaction: `Redactor` with the profile's `config.secrets` patterns added.
+Redaction: `Redactor` with the `config.secrets` patterns of the type the
+device has today added; of every type, where it has none or one that is gone.
+A version does not record the type its device had when it was fetched, so after
+a change of type an old one is read with the new type's patterns and the
+built-in rules.
 `redact: false` returns the stored text and audits "viewed unredacted
 configuration of X".
 

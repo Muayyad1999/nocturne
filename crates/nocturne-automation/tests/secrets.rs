@@ -7,6 +7,8 @@
 //! that no way out of a run goes round the recognising.
 
 mod common;
+#[path = "../../nocturne-ai/tests/secrets/mod.rs"]
+mod secrets;
 
 use common::{lab, results, state_of};
 use nocturne_app::testing::Lab;
@@ -579,6 +581,77 @@ async fn what_an_earlier_version_stored_is_hidden_when_it_is_read_and_not_rewrit
     );
 
     assert_eq!(stored(&lab), before, "reading rewrites nothing");
+}
+
+/// Every string of an answer, one below the other.
+fn strings(value: &Value, out: &mut String) {
+    match value {
+        Value::String(text) => {
+            out.push_str(text);
+            out.push('\n');
+        }
+        Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+        Value::Object(fields) => fields.values().for_each(|item| strings(item, out)),
+        _ => {}
+    }
+}
+
+/// What two real routers printed, kept by a version that did not write down
+/// what type of device it was, and the device is gone since.
+#[tokio::test]
+async fn what_real_routers_answered_to_an_earlier_version_is_hidden_by_every_method() {
+    use secrets::hides_what_routeros_prints;
+    let lab = lab(&[]).await;
+    let mut answers = Vec::new();
+    hides_what_routeros_prints("gathering them", |answer| {
+        answers.push(answer.to_string());
+        String::new()
+    });
+    answers.push(answers.join("\n"));
+    let outputs = answers.iter().enumerate().map(|(n, answer)| CommandResult {
+        command: format!("question {n}"),
+        output: answer.clone(),
+        ..CommandResult::default()
+    });
+    let outputs: Vec<CommandResult> = outputs.collect();
+    let run = Run {
+        id: "routers".into(),
+        commands: outputs
+            .iter()
+            .map(|output| output.command.clone())
+            .collect(),
+        started_at: 1,
+        finished_at: Some(2),
+        devices: 1,
+        ..Run::default()
+    };
+    db::save_run(&lab.app, &run).expect("stored");
+    let result = DeviceResult {
+        device_id: "gone".into(),
+        name: "R1".into(),
+        outputs,
+        ..DeviceResult::default()
+    };
+    db::save_results(&lab.app, "routers", &[result.with_state(DeviceState::Ok)]).expect("stored");
+
+    let all = format!("question {}", answers.len() - 1);
+    for (method, params) in [
+        ("runner.get", json!({})),
+        ("playbooks.run_get", json!({})),
+        ("runner.compare", json!({"command": all})),
+        ("runner.search", json!({"query": ".", "regex": true})),
+        ("runner.export", json!({"format": "text"})),
+        ("runner.export", json!({"format": "csv"})),
+        ("runner.export", json!({"format": "json"})),
+    ] {
+        let mut params = params;
+        params["run_id"] = json!("routers");
+        let mut shown = String::new();
+        strings(&ask(&lab, method, params).await, &mut shown);
+        assert!(shown.matches("<secret:").count() > 20, "{method}: {shown}");
+        // All of it the first time it asks, and nothing after that.
+        hides_what_routeros_prints(method, |_| std::mem::take(&mut shown));
+    }
 }
 
 #[tokio::test]

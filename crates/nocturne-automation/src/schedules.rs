@@ -266,8 +266,10 @@ async fn scheduler(app: App) {
             tokio::spawn(async move {
                 let _guard = guard;
                 let name = schedule.name.clone();
-                if let Err(err) = fire(app, schedule.id, "schedule", false).await {
-                    tracing::warn!(schedule = %name, %err, "a scheduled action failed");
+                if let Err(err) = fire(app.clone(), schedule.id, "schedule", false).await {
+                    // What a device said may be in it.
+                    let err = redact::written_down(&app, &err.to_string());
+                    tracing::warn!(schedule = %name, err, "a scheduled action failed");
                 }
             });
         }

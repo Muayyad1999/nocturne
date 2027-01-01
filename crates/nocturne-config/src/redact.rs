@@ -17,14 +17,27 @@ pub struct Redaction {
 }
 
 impl Redaction {
-    /// The built-in rules plus the `config.secrets` patterns of the given device types.
+    /// The built-in rules plus the `config.secrets` patterns of the given
+    /// device types.
+    ///
+    /// A version does not say what its device was taken for when it was
+    /// fetched, so the type it has today decides. Where that is none, or one
+    /// that is gone, the patterns of every type are asked: what nobody can
+    /// say the rules of is not shown as if it had none.
     pub fn for_profiles<'a>(
         app: &App,
         profile_ids: impl IntoIterator<Item = &'a str>,
     ) -> Redaction {
         let registry = profiles::registry(app);
         let mut patterns: Vec<String> = Vec::new();
-        for platform in profile_ids.into_iter().filter_map(|id| registry.get(id)) {
+        let mut platforms = Vec::new();
+        for id in profile_ids {
+            match registry.get(id) {
+                Some(platform) => platforms.push(platform),
+                None => platforms.extend(registry.platforms().cloned()),
+            }
+        }
+        for platform in platforms {
             for pattern in &platform.profile.config.secrets {
                 if !patterns.contains(pattern) {
                     patterns.push(pattern.clone());
