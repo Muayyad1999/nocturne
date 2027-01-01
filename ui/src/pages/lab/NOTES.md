@@ -146,6 +146,8 @@ simulator is the thing being tested, so there is nothing worth mocking.
   whoever it is not for drops his. *Show where* goes there.
 * **The mark of a fault stands in the middle of its cable**, so a press anywhere
   on the cable's group selects it, and not only one on its line.
+* **The scene is fitted again when the packets are followed or left**, as with
+  the dock: the rails are wider then, and a device would be under one.
 * **← → and Space belong to the packets while they are followed**, also on the
   canvas, which otherwise moves with the arrows; not in a field, on a button
   (Space), in a console or behind a drawer.

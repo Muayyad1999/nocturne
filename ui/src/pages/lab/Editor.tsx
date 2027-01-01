@@ -254,13 +254,14 @@ export default function LabEditor({ id }: { id: string }) {
   // The console dock takes a third of the height with it when it opens, and
   // gives it back when the last console closes; either way the scene is
   // fitted again rather than leaving devices under the dock. Dragging the
-  // handle is deliberate and is left alone.
-  const docked = consoles.tabs.length > 0;
-  const wasDocked = useRef(docked);
+  // handle is deliberate and is left alone. Following packets has wider rails
+  // on both sides, and the same is done for them.
+  const room = `${consoles.tabs.length > 0} ${following}`;
+  const hadRoom = useRef(room);
   useEffect(() => {
-    if (docked !== wasDocked.current) viewportRef.current?.fit();
-    wasDocked.current = docked;
-  }, [docked]);
+    if (room !== hadRoom.current) viewportRef.current?.fit();
+    hadRoom.current = room;
+  }, [room]);
 
   // A link into the lab can name what to look at: `?console=AS1` opens that
   // node's console, `?cable=4` selects that cable. It is done once, when the

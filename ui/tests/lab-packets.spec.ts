@@ -87,6 +87,13 @@ test('an event lights its hop, and the keys go from one to the next', async ({ p
   await page.getByRole('button', { name: 'Follow packets' }).click();
   await expect(page).toHaveURL(/mode=packets/);
   await expect(packets(page).getByText('Recording', { exact: true })).toBeVisible();
+  // Its panel is wider than what was there, and hides no device.
+  await expect
+    .poll(async () => {
+      const [server, panel] = [await device(page, 'SRV1').boundingBox(), await packets(page).boundingBox()];
+      return server && panel ? server.x + server.width <= panel.x : null;
+    })
+    .toBe(true);
 
   // The first packet to a neighbour nobody has asked for dies waiting for its
   // address, as on many real routers. The next one arrives.
