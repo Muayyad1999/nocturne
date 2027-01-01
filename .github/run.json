@@ -1,0 +1,1 @@
+{"server": "isp", "commands": ["cargo test -p nocturne-suite --test radio"], "tests": [], "keep": []}

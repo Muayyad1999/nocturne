@@ -395,8 +395,8 @@ async fn a_locked_vault_hides_no_link_and_is_named_as_the_reason_a_read_failed()
     )
     .await;
     let pair = json!({"ends": [
-        {"role": "master", "device_id": device["id"], "interface": "wlan1"},
-        {"role": "slave", "mac": "02:00:00:00:00:02", "seen_as": "HOUSE"},
+        {"device_id": device["id"], "interface": "wlan1"},
+        {"mac": "02:00:00:00:00:02", "seen_as": "HOUSE"},
     ]});
     rpc(&app, "radio.link.save", pair).await;
     rpc(
