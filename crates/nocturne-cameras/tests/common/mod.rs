@@ -290,8 +290,13 @@ pub fn files(folder: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
         .into_iter()
         .filter(|path| !path.to_string_lossy().ends_with("-shm"))
         .map(|path| {
-            let bytes = std::fs::read(&path)
-                .unwrap_or_else(|err| panic!("{} cannot be read: {err}", path.display()));
+            let bytes = std::fs::read(&path).unwrap_or_else(|err| {
+                // The file that keeps a second instance away is locked too,
+                // and it is empty: there is nothing in it to miss.
+                let length = std::fs::metadata(&path).unwrap().len();
+                assert_eq!(length, 0, "{} cannot be read: {err}", path.display());
+                Vec::new()
+            });
             (path, bytes)
         })
         .collect();

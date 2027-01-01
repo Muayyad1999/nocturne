@@ -8,7 +8,7 @@
  */
 
 import { execFile } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -149,7 +149,10 @@ test('the password of a list stands on no screen, in no log and in no file', asy
     .filter((file) => file.isFile() && !file.name.endsWith('-shm'));
   expect(files.some((file) => file.name.endsWith('-wal'))).toBe(true);
   for (const file of files) {
-    const bytes = await readFile(join(file.parentPath, file.name));
+    const path = join(file.parentPath, file.name);
+    // What keeps a second instance away is locked as well; it is empty.
+    if ((await stat(path)).size === 0) continue;
+    const bytes = await readFile(path);
     expect(bytes.includes(MARKED.password), file.name).toBe(false);
   }
 });
