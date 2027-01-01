@@ -20,7 +20,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-use crate::claims::{Claim, Claims, claims};
+use crate::claims::{Claim, Claims, How, claims};
 use crate::identity::{
     By, Family, Identity, NotAsked, PlaceTold, Question, Reason, Said, Strength, Word,
 };
@@ -40,12 +40,13 @@ pub(crate) fn identify(packs: &Packs, seen: &[Observation], now: i64) -> Identit
     let conclude = |question| Conclusion::new(question, &all, now).said(packs, &all);
     let kind = conclude(Question::Kind);
     let serial = conclude(Question::Serial);
+    let (brand, builder) = (conclude(Question::Brand), conclude(Question::Builder));
     let mut identity = Identity {
-        brand: conclude(Question::Brand),
-        builder: conclude(Question::Builder),
         model: conclude(Question::Model),
         firmware: conclude(Question::Firmware),
-        label: label(&all, &serial, now),
+        label: label(packs, &all, [&brand, &builder], &serial, now),
+        brand,
+        builder,
         place_told: place_told(&all),
         careful: careful(&kind, &all),
         not_asked: not_asked(&all),
@@ -443,7 +444,22 @@ fn in_order(a: &Claim<'_>, b: &Claim<'_>) -> std::cmp::Ordering {
 }
 
 /// The name it gives itself. The one a person typed stands before all.
-fn label(all: &Claims<'_>, serial: &Said, now: i64) -> Option<String> {
+fn label(
+    packs: &Packs,
+    all: &Claims<'_>,
+    makers: [&Said; 2],
+    serial: &Said,
+    now: i64,
+) -> Option<String> {
+    // Many call themselves as their maker is called until somebody names them.
+    // Another maker's name is one somebody gave: a computer called "zebra". And
+    // what a rule makes a name of was chosen by who wrote the rule.
+    let is_makers = |claim: &Claim<'_>| {
+        matches!(claim.how, How::Says)
+            && packs
+                .maker_of(&claim.answers[0])
+                .is_some_and(|maker| makers.iter().any(|said| said.values().contains(&maker.id)))
+    };
     let letters = |text: &str| -> String {
         text.chars()
             .filter(|letter| letter.is_alphanumeric())
@@ -461,7 +477,10 @@ fn label(all: &Claims<'_>, serial: &Said, now: i64) -> Option<String> {
         .filter(|claim| claim.question == Question::Label)
         // From the works many carry their serial number as a name: nobody
         // named them.
-        .filter(|claim| claim.by_person() || !serials.contains(&letters(&claim.answers[0])))
+        .filter(|claim| {
+            claim.by_person()
+                || !(serials.contains(&letters(&claim.answers[0])) || is_makers(claim))
+        })
         .collect();
     labels
         .iter()

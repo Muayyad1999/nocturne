@@ -75,6 +75,9 @@ Step { do: 'sign_in'|'ask'|'look_at_page'|'read_switch'|'go_and_look'|'say_what_
   chassis · MAC address · SNMP engine number (`snmp.engine_id`) · SMB number ·
   SSH key · TLS key · host name. Never by address, name or model alone; the name
   the name server gives (`dns.reverse`) is one of the address and joins nothing.
+  Nor does what every new box of a make says: its maker's name as its own, or an
+  engine number with nothing, zeros or an IP address behind the maker. RouterOS
+  7.16.2 and 6.49.17 both come as `MikroTik` and `80003a8c04`.
   * MAC addresses are compared first, although they are not the strongest: only
     they tell whether another key stands on two boxes. A MAC that a list tells
     (`told.mac`) counts while the newest answer of that list calls it connected.
@@ -199,7 +202,8 @@ What no sum may pass:
 What follows from an entry of another device's list that is not called
 connected stays E, through every step, and its reason says "not checked". A
 person who says "unknown" has said nothing. One letter over and over
-(`000000000000`) is no serial number. Every `Reason` carries its strength and
+(`000000000000`) is no serial number, and the name of its own maker is no name
+of a box, unless a person gave it. Every `Reason` carries its strength and
 the rule it comes from.
 
 The packs in the appendix were run against exactly these steps: 73 examples and
@@ -477,7 +481,8 @@ or certificate the builder. B where a product or model is named in SNMP, SIP,
 mDNS or DHCP text, else C, E below its certainty of 0.7. Only the first of its
 rules that matches counts (`first_only: true`). Its weak points are answered by
 the rules above, which stand before it. It calls IOS and Junos routers; they run
-switches, access points and firewalls too, so those kinds are a set. A program
+switches, access points and firewalls too, and RouterOS runs in MikroTik's
+switches and radios, so those kinds are a set and the board decides. A program
 anybody puts on any box (pfSense, TrueNAS) is no model: its maker is the brand,
 and its name is the label until the box gives a better one.
 
@@ -855,7 +860,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     example: {hex: '01000014 010006 0418d6000001 0b0004 41502d31 150002 5537', gives: {maker.mac: '04:18:d6:00:00:01', maker.label: AP-1, maker.model: U7}}
   - id: mikrotik_neighbours
     name: "MikroTik's neighbour announcements"
-    finds: routers and switches of MikroTik on this segment, every 60 s by themselves
+    finds: routers and switches of MikroTik on this segment, every 30 to 60 s by themselves
     from: known
     ask: {udp: 5678, to: [broadcast], for_s: 5}
     hear: {udp: 5678, always: true}

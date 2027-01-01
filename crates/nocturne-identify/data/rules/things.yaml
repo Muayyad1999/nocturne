@@ -73,6 +73,18 @@ rules:
      gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: B, from: known, match: [MikroTik],
      reject: [Linux]}
 
+  # ---- RouterOS: the same system in routers, switches, access points and radio links, so the board alone tells the kind
+  - {id: routeros_snmp, see: snmp.sys_descr, re: '^RouterOS (?P<model>[A-Zac-wyz][^ ].*)$', gives: {brand: mikrotik, model: '${model}'},
+     strength: B, from: chr, match: [{v: RouterOS CHR, model: CHR}, {v: RouterOS RB750Gr3, model: RB750Gr3}],
+     reject: [RouterOS x86, RouterOS, 'Linux r1 5.6.3']}
+  - {id: routeros_title, see: http.title, is: RouterOS,
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: C, from: chr, match: [RouterOS],
+     reject: [RouterOS router configuration page, Router]}
+  - {id: routeros_ftp, see: ftp.banner, re: 'FTP server \(MikroTik [0-9.]+[a-z0-9]*\) ready',
+     gives: {brand: mikrotik, kind: [router, switch, access_point, radio_bridge]}, strength: C, from: chr,
+     match: ['220 MikroTik FTP server (MikroTik 7.16.2) ready', '220 edge-1 FTP server (MikroTik 6.49.17) ready'],
+     reject: ['220 FTP server (Version 6.00LS) ready']}
+
   # ---- what it announces
 
   - {id: mdns_types, see: mdns.type,

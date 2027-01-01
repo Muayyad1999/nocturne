@@ -49,8 +49,15 @@ cases:
      sees: {snmp.sys_descr: 'ProCurve J9145A 2910al-24G Switch, revision W.14.03, ROM W.14.04 (/sw/code/build/sbm(t4a_RC3))',
         snmp.forwards: bridge, snmp.bridge_ports: 24},
      expect: {kind: [sure, switch], brand: [sure, hp], model: [sure, J9145A]}}
-  - {name: a router that greets with its version, from: recog, sees: {telnet.banner: "MikroTik v6.42.3 (stable)\r\nLogin:\n"},
-     expect: {brand: [likely, mikrotik], kind: [likely, router]}}
+  - {name: RouterOS that greets with its version, from: recog, sees: {telnet.banner: "MikroTik v6.42.3 (stable)\r\nLogin:\n"},
+     expect: {brand: [likely, mikrotik], kind: [likely, [access_point, radio_bridge, router, switch]]}}
+  - {name: RouterOS 7 as it comes, from: chr, note: 'everything one machine answered; it has the name and the engine number every new one has',
+     sees: {ssh.banner: SSH-2.0-ROSSSH, ftp.banner: 220 MikroTik FTP server (MikroTik 7.16.2) ready, http.title: RouterOS,
+        snmp.sys_descr: RouterOS CHR, snmp.sys_object_id: 1.3.6.1.4.1.14988.1, snmp.sys_name: MikroTik, snmp.engine_id: 80003a8c04,
+        mndp.mac: '52:54:00:d5:03:02', mndp.identity: MikroTik, mndp.platform: MikroTik, mndp.board: CHR,
+        mndp.version: '7.16.2 (stable) 2024-11-26 12:09:40'},
+     expect: {brand: [confirmed, mikrotik], builder: [confirmed, mikrotik], kind: [confirmed, router], model: [confirmed, CHR],
+        firmware: [sure, '7.16.2 (stable) 2024-11-26 12:09:40']}}
   - {name: a firewall by the title of its page, from: recog, note: 'added: that it forwards', sees: {http.title: FortiGate, snmp.forwards: router},
      expect: {kind: [likely, firewall], brand: [likely, fortinet]}}
 

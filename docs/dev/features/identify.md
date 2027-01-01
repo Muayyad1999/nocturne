@@ -77,7 +77,9 @@ off by its name.
 
 **Nothing in the packs has been checked against a real camera.** They rest on
 published documents and on answers others recorded; `from` names the source of
-each. `verified` is empty everywhere.
+each. `verified` is empty everywhere. The one exception is RouterOS 7.16.2 and
+6.49.17, asked in a virtual machine (`from: chr`): both answer the search, and
+what one of them says stands among the whole devices.
 
 ## Limits
 

@@ -146,7 +146,7 @@ const OWN_MACS: &[&str] = &[
 
 /// Every key of one sighting, the strongest first. `identity` is the one
 /// worked out from the same observations.
-pub fn keys(sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> {
+pub fn keys(packs: &Packs, sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> {
     let mut keys = BTreeSet::new();
     // Both worlds are named, so that no name of a network can look like a lab.
     let world = sighting
@@ -210,7 +210,7 @@ pub fn keys(sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> 
                 }
             }
             "lldp.chassis" if mac(text).is_none() => add(KeyKind::Chassis, low, text),
-            "snmp.engine_id" => add(KeyKind::SnmpEngine, low, text),
+            "snmp.engine_id" if is_own_engine(text) => add(KeyKind::SnmpEngine, low, text),
             "smb.guid" => add(KeyKind::Smb, low, text),
             "ssh.key" => add(KeyKind::SshKey, text.to_owned(), text),
             "tls.sha256" => add(KeyKind::TlsKey, letters(text), text),
@@ -222,7 +222,10 @@ pub fn keys(sighting: &Sighting<'_>, identity: &Identity, now: i64) -> Vec<Key> 
                 // that address inherits it.
                 let host = low.split('.').next().unwrap_or_default();
                 let is_address = host.bytes().all(|byte| byte.is_ascii_digit());
-                if host.len() >= 3 && !is_address && !COMMON_NAMES.contains(&host) {
+                // A router nobody named calls itself as its maker is called,
+                // and so does the next one.
+                let is_everybodys = COMMON_NAMES.contains(&host) || packs.maker_of(host).is_some();
+                if host.len() >= 3 && !is_address && !is_everybodys {
                     let text = format!("{}/{host}", sighting.network);
                     add(KeyKind::HostName, text, host);
                 }
@@ -245,7 +248,7 @@ pub fn things(
     let mut who: BTreeMap<Key, BTreeSet<usize>> = BTreeMap::new();
     for (at, sighting) in sightings.iter().enumerate() {
         let identity = packs.identify(sighting.seen, now);
-        for key in keys(sighting, &identity, now) {
+        for key in keys(packs, sighting, &identity, now) {
             // The same key may be written in two ways. One is shown, and which
             // one must not hang on who came first.
             let same = who
@@ -366,6 +369,22 @@ fn macs_of(sighting: &Sighting<'_>) -> BTreeSet<String> {
         .filter_map(|text| mac(&text))
         .filter(|mac| !SHARED_MACS.iter().any(|shared| mac.starts_with(shared)))
         .collect()
+}
+
+/// Whether an SNMP engine number tells one box from the next. RFC 3411 puts the
+/// maker in front and, in the fifth byte, what follows: an address, which moves
+/// on to the next box, or something of its own. RouterOS sends the front alone
+/// unless somebody fills in the rest, so all of them have the same number.
+fn is_own_engine(text: &str) -> bool {
+    /// The digits of the maker and of the byte that says what follows.
+    const FRONT: usize = 10;
+    let digits = letters(text.trim_start_matches("0x"));
+    let Some((front, own)) = digits.split_at_checked(FRONT) else {
+        return false;
+    };
+    let in_this_form = front.starts_with(['8', '9', 'a', 'b', 'c', 'd', 'e', 'f']);
+    let is_address = in_this_form && matches!(&front[8..], "01" | "02");
+    !is_address && own.chars().any(|digit| digit != '0')
 }
 
 /// What a list says of another device holds while the same list says in the

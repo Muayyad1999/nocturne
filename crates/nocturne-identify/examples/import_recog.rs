@@ -852,6 +852,10 @@ fn kinds(word: &str, about: &str, maker: Option<&str>, packs: &Packs) -> Vec<Kin
         "Router" if maker == Some("juniper") && has(&["juniper router"]) => {
             vec![Router, Switch, Firewall]
         }
+        // The same RouterOS runs in a switch and in half of a radio link.
+        "Router" if maker == Some("mikrotik") => {
+            vec![Router, Switch, AccessPoint, RadioBridge]
+        }
         "Router" | "Broadband Router" | "ADSL Router" | "ADSL Modem" | "DSL Modem"
         | "Cable Modem" | "DOCSIS Cable Modem" | "SD-WAN Appliance" | "WAN Accelerator" => {
             vec![Router]

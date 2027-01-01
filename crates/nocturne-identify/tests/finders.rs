@@ -245,3 +245,54 @@ fn no_question_signs_in_or_prints() {
         }
     }
 }
+
+/// Recorded on 1 January 2027 from MikroTik's Cloud Hosted Router in a virtual
+/// machine, as the answer to our four bytes; 7.16.2 says more than 6.49.17.
+#[test]
+fn two_real_routers_answer_our_question() {
+    let packs = Packs::built_in();
+    let finder = finder(&packs, "mikrotik_neighbours");
+    for (hex, version) in [
+        (
+            "0100000000010006525400d50302000500084d696b726f54696b00070023372e31362e32202873746162\
+             6c652920323032342d31312d32362031323a30393a3430000800084d696b726f54696b000a0004290000\
+             00000b000b624e4d6b4d43466663744d000c0003434852000e000101000f0010fe800000000000005054\
+             00fffed5030200100006657468657231001100040ad50302",
+            "7.16.2 (stable) 2024-11-26 12:09:40",
+        ),
+        (
+            "0900000000010006525400d50302000500084d696b726f54696b00070010362e34392e31372028737461\
+             626c6529000800084d696b726f54696b000a000449010000000b000b3244497131756b4630494b000c00\
+             03434852000e00010000100006657468657231001100040ad50302",
+            "6.49.17 (stable)",
+        ),
+    ] {
+        let seen = finder
+            .read(EXAMPLE_UUID, &hex::decode(hex).unwrap(), NOW, "10.213.3.2")
+            .unwrap();
+        let said = |field: &str| {
+            let found = seen.iter().find(|one| one.field == field);
+            found.and_then(|one| one.value.as_str()).unwrap_or_default()
+        };
+        assert_eq!(said("mndp.mac"), "52:54:00:d5:03:02");
+        assert_eq!(said("mndp.platform"), "MikroTik");
+        assert_eq!(said("mndp.board"), "CHR");
+        assert_eq!(said("mndp.version"), version);
+        let identity = packs.identify(&seen, NOW);
+        assert_eq!(identity.kind.value.as_deref(), Some("router"));
+        assert_eq!(identity.brand.value.as_deref(), Some("mikrotik"));
+        // "MikroTik" is what all of them are called, and no name of this one.
+        assert_eq!(
+            identity
+                .proposed_name(&packs, Some("52:54:00:d5:03:02"))
+                .as_deref(),
+            Some("Router …0302")
+        );
+    }
+    // A broadcast comes back to the one who sent it.
+    assert!(
+        finder
+            .read(EXAMPLE_UUID, &[0; 4], NOW, "10.213.3.1")
+            .is_err()
+    );
+}

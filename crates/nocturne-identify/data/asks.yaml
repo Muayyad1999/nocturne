@@ -52,7 +52,7 @@ finders:                 # one packet, whoever understands it answers. `to`: eve
     example: {hex: '01000014 010006 0418d6000001 0b0004 41502d31 150002 5537', gives: {maker.mac: '04:18:d6:00:00:01', maker.label: AP-1, maker.model: U7}}
   - id: mikrotik_neighbours
     name: "MikroTik's neighbour announcements"
-    finds: routers and switches of MikroTik on this segment, every 60 s by themselves
+    finds: routers and switches of MikroTik on this segment, every 30 to 60 s by themselves
     from: known
     ask: {udp: 5678, to: [broadcast], for_s: 5}
     hear: {udp: 5678, always: true}

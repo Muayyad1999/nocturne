@@ -225,6 +225,32 @@ fn the_name_of_an_address_joins_nothing() {
     assert_eq!(groups(&joined), [vec![0], vec![1]]);
 }
 
+/// Recorded from RouterOS 7.16.2 and 6.49.17 as they come: both send the same
+/// engine number and call themselves MikroTik, like every other one. Behind
+/// another router there is no MAC address that would tell two of them apart.
+#[test]
+fn two_routers_as_they_come_are_two() {
+    let fresh = [
+        seen("snmp.engine_id", "80003a8c04"),
+        seen("snmp.sys_name", "MikroTik"),
+        seen("snmp.sys_descr", "RouterOS CHR"),
+    ];
+    let two = [at(None, &fresh), at(None, &fresh)];
+    assert_eq!(groups(&join(&two)), [[0], [1]]);
+    // An engine number made of an address goes with the address.
+    for (engine, sightings) in [
+        ("80 00 3A 8C 01 C0 A8 58 01", vec![vec![0], vec![1]]),
+        ("0x80003a8c04000000", vec![vec![0], vec![1]]),
+        ("80003a8c0461623132", vec![vec![0, 1]]),
+        // The older form has no byte that says what follows.
+        ("0000000902000001c0a80101", vec![vec![0, 1]]),
+    ] {
+        let one = [seen("snmp.engine_id", engine)];
+        let joined = join(&[at(None, &one), at(None, &one)]);
+        assert_eq!(groups(&joined), sightings, "{engine}");
+    }
+}
+
 /// Boxes that were never given a number all say the same one.
 #[test]
 fn a_serial_number_of_zeros_joins_nothing() {

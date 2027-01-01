@@ -20,7 +20,7 @@ crate is laid out, why, and what to do when something in it has to change.
 | `join.rs` | when two sightings are one thing |
 | `device_type.rs`, `name.rs` | which device type is chosen; which name is proposed |
 | `packs/` | `sheet.rs` (YAML with lines, for mistakes) → `read.rs` (makes the parts) → `check.rs` (tries every example) → `index.rs` (finds the rules for a field) → `mod.rs`, `shelf.rs` (the packs in use) |
-| `data/` | the packs; `cases/plan.yaml` was thought up with the rules, `cases/published.yaml` was published by others |
+| `data/` | the packs; `cases/plan.yaml` was thought up with the rules, `cases/published.yaml` was published by others or, `from: chr`, asked here |
 
 ## Decisions that are not obvious
 
@@ -38,7 +38,10 @@ crate is laid out, why, and what to do when something in it has to change.
 * **MAC addresses are compared first when sightings are joined**, although they are not the strongest key: only they tell whether a
   serial number, an SSH key or a certificate stands on two boxes and is worth nothing.
 * **The name from the name server is no key.** It belongs to the address, and the next box there inherits it.
-* **Nothing is taken from Recog that it says of a system rather than of a box.** IOS and Junos run on more than routers, and
+* **What every new box of a make says joins nothing.** Two RouterOS as they come have one SNMP engine number (the maker and nothing
+  behind it) and one name, and behind a router no MAC address tells them apart (`is_own_engine`, `maker_of` in `join.rs`). Seen on a
+  real 7.16.2 and a real 6.49.17; `two_real_routers_answer_our_question` holds what they sent.
+* **Nothing is taken from Recog that it says of a system rather than of a box.** IOS, Junos and RouterOS run on more than routers, and
   TrueNAS on anything (`kinds` and `PROGRAMS` in the converter); the rules `cisco_switch_image` and `program_in_*` say what can be said.
 * **A pattern is measured when a pack is read** (`Pattern::check`), because the library only tells whether one stays below a limit.
   Five hundred patterns with `\w{60}` in them, 60 KB of text, took 1.9 GB.

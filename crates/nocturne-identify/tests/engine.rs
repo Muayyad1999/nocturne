@@ -509,6 +509,54 @@ fn what_nobody_filled_in_is_no_serial_number_and_no_maker() {
     assert_eq!(identify(&real).serial.word, Word::Sure);
 }
 
+/// Every RouterOS says "MikroTik" until somebody names it, and a list of forty
+/// with one name tells nobody anything.
+#[test]
+fn what_its_maker_calls_every_box_is_no_name() {
+    let board = seen("snmp.sys_descr", "RouterOS RB750Gr3");
+    let name = |said: Observation| identify(&[board.clone(), said]).label;
+    assert_eq!(name(seen("snmp.sys_name", "MikroTik")), None);
+    assert_eq!(
+        name(seen("snmp.sys_name", "gate-1")).as_deref(),
+        Some("gate-1")
+    );
+    // Somebody meant these two.
+    assert_eq!(
+        name(seen("snmp.sys_name", "zebra")).as_deref(),
+        Some("zebra")
+    );
+    assert_eq!(
+        name(seen("person.name", "MikroTik")).as_deref(),
+        Some("MikroTik")
+    );
+}
+
+/// A board of a radio link runs the system of a router, and greets like one.
+#[test]
+fn routeros_is_what_its_board_is() {
+    let greets = [
+        seen("ssh.banner", "SSH-2.0-ROSSSH"),
+        seen("telnet.banner", "MikroTik v6.49.17 (stable)\r\nLogin: "),
+        seen("http.title", "RouterOS"),
+    ];
+    let any = identify(&greets);
+    assert!(any.kind.value.is_none(), "{:?}", any.kind);
+    assert_eq!(answer(&any.brand).0, Some("mikrotik"));
+    for (board, kind) in [
+        ("RBSXTsq5nD", "radio_bridge"),
+        ("CRS326-24G-2S+", "switch"),
+        ("RBwAPG-5HacT2HnD", "access_point"),
+        ("CCR1009-7G-1C-1S+", "router"),
+    ] {
+        let mut all = greets.to_vec();
+        all.push(seen("snmp.sys_descr", format!("RouterOS {board}")));
+        let identity = identify(&all);
+        assert_eq!(identity.kind.value.as_deref(), Some(kind), "{board}");
+        assert!(identity.kind.against.is_empty(), "{:?}", identity.kind);
+        assert_eq!(identity.model.value.as_deref(), Some(board));
+    }
+}
+
 /// The collection goes from the narrow to the wide: what it knows by its whole
 /// name comes before "anything else that says NETGEAR".
 #[test]
